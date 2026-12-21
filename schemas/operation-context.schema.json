@@ -1,0 +1,13 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "OperationContext",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "idempotency_key", "request_hash"],
+  "properties": {
+    "run_id": { "$ref": "common.schema.json#/$defs/id" },
+    "idempotency_key": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+    "request_hash": { "$ref": "common.schema.json#/$defs/sha256" },
+    "expected_head_sha": { "$ref": "common.schema.json#/$defs/sha1" }
+  }
+}

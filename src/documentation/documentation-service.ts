@@ -1,0 +1,122 @@
+import { FactoryError } from "../errors/factory-error.js";
+import { AgentRunner } from "../agents/runner.js";
+import type { AgentProvider } from "../agents/provider.js";
+import type { TaskEnvelope } from "../contracts/generated/task-envelope.js";
+import type { GitRepository } from "../git/git-repository.js";
+import type { RunRepository } from "../persistence/runs.js";
+import type { WorkRepository } from "../persistence/work.js";
+import { runRemoteOperation } from "../remote/operations.js";
+import type { WorkflowService } from "../workflow/service.js";
+import { DocumentationPipeline, type DocumentationPaths, type DocumentationResult } from "./pipeline.js";
+
+export interface DocumentationServiceOptions {
+  maxRounds?: number;
+  maxSeconds?: number;
+  screenshotMaxBytes?: number;
+  privacy?: "local" | "review_required" | "publishable";
+}
+
+const ROLE_SCHEMAS = {
+  docs_user: "user-doc-result.schema.json",
+  docs_technical: "technical-doc-result.schema.json",
+  docs_review: "docs-review-result.schema.json",
+};
+
+/**
+ * Documentation lane of a run: the black-box user manual, the linked technical manual,
+ * the feature map and the documentation review, committed by the Core on the run branch.
+ */
+export class DocumentationService {
+  constructor(
+    private readonly repository: RunRepository,
+    private readonly work: WorkRepository,
+    private readonly workflow: WorkflowService,
+    private readonly git: GitRepository,
+    private readonly paths: DocumentationPaths,
+    private readonly options: DocumentationServiceOptions = {},
+  ) {}
+
+  async executeDocumentation(input: {
+    runId: string;
+    project: TaskEnvelope["project"];
+    previewUrl: string;
+    providers: { user: AgentProvider; technical: AgentProvider; review: AgentProvider };
+    model?: string;
+  }): Promise<DocumentationResult> {
+    const run = this.repository.getRun(input.runId);
+    if (run.state !== "documentation") {
+      throw new FactoryError({ code: "invalid_documentation_state", message: `Cannot document from ${run.state}` });
+    }
+    if (!run.headSha) throw new FactoryError({ code: "head_missing", message: "Documentation requires a run HEAD" });
+    const worktreePath = this.git.worktreePathFor(run.id);
+    const worktreeHead = await this.git.currentHead(worktreePath);
+    if (worktreeHead !== run.headSha) {
+      throw new FactoryError({
+        code: "docs_head_mismatch",
+        message: "The worktree HEAD does not match the run HEAD",
+        details: { expected: run.headSha, actual: worktreeHead },
+      });
+    }
+    const item = this.work.getWorkItem(run.workItemId);
+
+    const pipeline = new DocumentationPipeline(this.git, this.paths, {
+      runner: new AgentRunner(this.repository, { roleResultSchemas: ROLE_SCHEMAS }),
+      providers: input.providers,
+      ...(input.model ? { model: input.model } : {}),
+      ...(this.options.maxRounds ? { maxRounds: this.options.maxRounds } : {}),
+      ...(this.options.maxSeconds ? { maxSeconds: this.options.maxSeconds } : {}),
+      ...(this.options.screenshotMaxBytes ? { screenshotMaxBytes: this.options.screenshotMaxBytes } : {}),
+      commit: async (paths) => {
+        const sha = await this.git.commit({
+          worktreePath,
+          paths,
+          message: `docs: update documentation for ${item.title}`,
+        });
+        await runRemoteOperation(this.repository, {
+          key: `${run.id}:docs-push:${sha}`,
+          type: "push_documentation",
+          runId: run.id,
+          payload: { paths, sha },
+          expectedHeadSha: sha,
+          execute: () => this.git.push({ worktreePath }),
+          reference: (pushed) => pushed,
+        });
+        this.workflow.registerDocumentationCommit(run.id, { headSha: sha, paths });
+        return sha;
+      },
+      onScreenshot: (record) => {
+        this.repository.recordEvidence({
+          id: `evidence-docs-${record.sha256.slice(0, 16)}`,
+          runId: run.id,
+          type: "screenshot",
+          uri: record.path,
+          sha256: record.sha256,
+          headSha: record.headSha,
+          mediaType: `image/${record.format}`,
+          privacy: this.options.privacy ?? "review_required",
+          metadata: { feature_id: record.featureId, description: record.description, bytes: record.bytes },
+        });
+      },
+    });
+
+    const result = await pipeline.execute({
+      runId: run.id,
+      baseSha: run.baseSha,
+      headSha: run.headSha,
+      worktreePath,
+      previewUrl: input.previewUrl,
+      project: input.project,
+      workItem: {
+        id: item.id,
+        github_issue_number: item.githubIssueNumber,
+        title: item.title,
+        body: item.body,
+        acceptance_criteria: item.acceptanceCriteria,
+      },
+    });
+    if (result.status === "approved") {
+      this.workflow.dispatch("DOCS_REVIEW_PASSED", run.id, { headSha: result.headSha });
+    }
+    return result;
+  }
+}

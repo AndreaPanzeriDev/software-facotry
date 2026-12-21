@@ -1,0 +1,85 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "TaskEnvelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "task_id", "run_id", "attempt_id", "role", "project", "work_item", "base_sha", "workspace_path", "allowed_tools", "context_policy", "constraints", "inputs", "budget"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schemaVersion" },
+    "task_id": { "$ref": "common.schema.json#/$defs/id" },
+    "run_id": { "$ref": "common.schema.json#/$defs/id" },
+    "attempt_id": { "$ref": "common.schema.json#/$defs/id" },
+    "role": { "type": "string", "enum": ["intake", "collect", "plan", "build", "qa", "security_review", "review", "docs_research", "docs_user", "docs_technical", "docs_review", "ui", "ui_refine", "visual", "improve"] },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "repository"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/id" },
+        "name": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+        "repository": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["owner", "name", "remote"],
+          "properties": {
+            "owner": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+            "name": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+            "remote": { "type": "string", "format": "uri" }
+          }
+        }
+      }
+    },
+    "work_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "github_issue_number", "title", "body", "acceptance_criteria"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/id" },
+        "github_issue_number": { "type": ["integer", "null"], "minimum": 1 },
+        "title": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+        "body": { "type": "string" },
+        "acceptance_criteria": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "base_sha": { "$ref": "common.schema.json#/$defs/sha1" },
+    "workspace_path": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+    "allowed_tools": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "enum": ["read", "write", "shell", "browser", "web_search", "web_fetch", "git_local", "github_read"] }
+    },
+    "context_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allow_source", "allow_diff", "allow_builder_summary", "allow_external_docs", "allowed_paths"],
+      "properties": {
+        "allow_source": { "type": "boolean" },
+        "allow_diff": { "type": "boolean" },
+        "allow_builder_summary": { "type": "boolean" },
+        "allow_external_docs": { "type": "boolean" },
+        "allowed_paths": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "constraints": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_changed_files": { "type": "integer", "minimum": 1 },
+        "max_changed_lines": { "type": "integer", "minimum": 1 },
+        "forbidden_paths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "instructions": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "inputs": { "type": "object" },
+    "prompt": { "type": "string", "minLength": 1 },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_tokens": { "type": "integer", "minimum": 1 },
+        "max_cost": { "type": "number", "exclusiveMinimum": 0 },
+        "max_seconds": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

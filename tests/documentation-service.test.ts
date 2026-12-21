@@ -1,0 +1,168 @@
+import { execFile } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { promisify } from "node:util";
+import { describe, expect, it } from "vitest";
+import { DocumentationService } from "../src/documentation/index.js";
+import type { TaskEnvelope } from "../src/contracts/generated/task-envelope.js";
+import { GitRepository } from "../src/git/git-repository.js";
+import { WorkRepository } from "../src/persistence/work.js";
+import { createDatabaseHarness, type DatabaseHarness } from "./helpers/database.js";
+import { FEATURE, PATHS, approvedReview, technicalBehaviour, userBehaviour, type DocRoleBehaviour } from "./helpers/documentation.js";
+import { RoleProvider, attempt } from "./helpers/providers.js";
+import { createTestRepository, createTestWorkspace, type TestWorkspace } from "./helpers/workspace.js";
+
+const execFileAsync = promisify(execFile);
+
+const project = {
+  id: "project-1",
+  name: "Portal",
+  repository: { owner: "example-org", name: "portal", remote: "https://github.com/example-org/portal" },
+};
+
+async function git(cwd: string, args: string[]): Promise<{ stdout: string }> {
+  return execFileAsync("git", args, { cwd });
+}
+
+async function createDocumentationHarness(options: { maxRounds?: number } = {}) {
+  const database = await createDatabaseHarness();
+  const gitWorkspace = await createTestWorkspace();
+  const repositoryPath = await createTestRepository(gitWorkspace);
+  const git = new GitRepository({ repositoryPath });
+  const work = new WorkRepository(database.database);
+  const item = work.createDraftWorkItem({
+    id: "docs-item",
+    projectId: "project-1",
+    title: "Add CSV export",
+    body: "Users need CSV export",
+    acceptanceCriteria: ["The orders page offers a CSV download"],
+    kind: "feature",
+  });
+  work.attachIssue({ id: item.id, issueNumber: 4747 });
+  const worktree = await git.createWorktree({
+    worktreePath: git.worktreePathFor("run-docs"),
+    branch: "factory/run-docs",
+    baseBranch: "master",
+  });
+  const run = database.repository.createRun({
+    id: "run-docs",
+    workItemId: item.id,
+    projectId: "project-1",
+    baseBranch: "master",
+    testBranch: "test",
+    baseSha: worktree.baseSha,
+    skillBundleVersion: "bundle-1",
+    policyVersion: "policy-1",
+    configHash: "f".repeat(64),
+  });
+  database.workflow.dispatch("PREFLIGHT_PASSED", run.id);
+  database.workflow.dispatch("BUILD_COMPLETED", run.id, { headSha: worktree.baseSha });
+  database.workflow.dispatch("QA_PASSED", run.id, { headSha: worktree.baseSha });
+  database.workflow.dispatch("REVIEW_PASSED", run.id, { headSha: worktree.baseSha });
+  database.workflow.dispatch("PREVIEW_READY", run.id, { headSha: worktree.baseSha });
+  const service = new DocumentationService(database.repository, work, database.workflow, git, PATHS, options);
+  return { database, gitWorkspace, git, work, service, runId: run.id, headSha: worktree.baseSha, worktreePath: worktree.path };
+}
+
+async function cleanup(harness: { database: DatabaseHarness; gitWorkspace: TestWorkspace }) {
+  await harness.database.cleanup();
+  await harness.gitWorkspace.cleanup();
+}
+
+function execute(
+  harness: Awaited<ReturnType<typeof createDocumentationHarness>>,
+  user: DocRoleBehaviour,
+  technical: DocRoleBehaviour,
+  review: DocRoleBehaviour = approvedReview,
+) {
+  const provider = new RoleProvider({ docs_user: user, docs_technical: technical, docs_review: review });
+  return harness.service.executeDocumentation({
+    runId: harness.runId,
+    project,
+    previewUrl: "http://127.0.0.1:4321",
+    providers: { user: provider, technical: provider, review: provider },
+  });
+}
+
+describe("DocumentationService", () => {
+  it("writes both manuals, commits them, records screenshots and reaches local approval", async () => {
+    const harness = await createDocumentationHarness();
+    try {
+      const result = await execute(harness, userBehaviour(), technicalBehaviour());
+      expect(result.status).toBe("approved");
+      expect(result.headSha).not.toBe(harness.headSha);
+      expect(result.coverage).toMatchObject({ required: [FEATURE], covered: [FEATURE], missing: [] });
+      expect(harness.database.workflow.getRun(harness.runId)).toMatchObject({ state: "local_approval", headSha: result.headSha });
+      expect(harness.database.database.prepare("SELECT type, privacy, head_sha FROM evidence").get())
+        .toMatchObject({ type: "screenshot", privacy: "review_required", head_sha: result.headSha });
+      const { stdout: subject } = await git(harness.worktreePath, ["log", "-1", "--pretty=%s"]);
+      expect(subject).toContain("docs:");
+      const { stdout: remote } = await git(harness.gitWorkspace.root, ["--git-dir", `${harness.gitWorkspace.root}/remote.git`, "rev-parse", "refs/heads/factory/run-docs"]);
+      expect(remote.trim()).toBe(result.headSha);
+    } finally {
+      await cleanup(harness);
+    }
+  });
+
+  it("rejects a role that writes outside the documentation paths", async () => {
+    const harness = await createDocumentationHarness();
+    try {
+      const user: DocRoleBehaviour = async (task) => {
+        await mkdir(resolve(task.workspace_path, "src"), { recursive: true });
+        await writeFile(resolve(task.workspace_path, "src/sneaky.ts"), "x\n");
+        return userBehaviour()(task);
+      };
+      await expect(execute(harness, user, technicalBehaviour())).rejects.toMatchObject({ code: "docs_unexpected_path" });
+      expect(harness.database.workflow.getRun(harness.runId).state).toBe("documentation");
+    } finally {
+      await cleanup(harness);
+    }
+  });
+
+  it("rejects a screenshot that is not a real image", async () => {
+    const harness = await createDocumentationHarness();
+    try {
+      await expect(execute(harness, userBehaviour({ screenshot: "invalid" }), technicalBehaviour()))
+        .rejects.toMatchObject({ code: "screenshot_invalid" });
+    } finally {
+      await cleanup(harness);
+    }
+  });
+
+  it("does not approve when a documented feature has no technical mapping", async () => {
+    const harness = await createDocumentationHarness({ maxRounds: 1 });
+    try {
+      const result = await execute(harness, userBehaviour(), technicalBehaviour("other-feature"));
+      expect(result.status).toBe("changes_requested");
+      expect(result.coverage.missing).toContain(FEATURE);
+      expect(result.reasons.join(" ")).toContain("features without both documents");
+      expect(harness.database.workflow.getRun(harness.runId).state).toBe("documentation");
+    } finally {
+      await cleanup(harness);
+    }
+  });
+
+  it("does not approve on an unverified review verdict", async () => {
+    const harness = await createDocumentationHarness({ maxRounds: 1 });
+    try {
+      const review: DocRoleBehaviour = (task: TaskEnvelope) => attempt(task, { result: { documents_reviewed: [], findings: [], verdict: "unverified" } });
+      const result = await execute(harness, userBehaviour(), technicalBehaviour(), review);
+      expect(result.status).toBe("unverified");
+      expect(harness.database.workflow.getRun(harness.runId).state).toBe("documentation");
+    } finally {
+      await cleanup(harness);
+    }
+  });
+
+  it("refuses to document a dirty worktree or a run outside the documentation state", async () => {
+    const harness = await createDocumentationHarness();
+    try {
+      await writeFile(resolve(harness.worktreePath, "leftover.txt"), "x\n");
+      await expect(execute(harness, userBehaviour(), technicalBehaviour())).rejects.toMatchObject({ code: "docs_uncommitted_changes" });
+      harness.database.workflow.pause(harness.runId, "test");
+      await expect(execute(harness, userBehaviour(), technicalBehaviour())).rejects.toMatchObject({ code: "invalid_documentation_state" });
+    } finally {
+      await cleanup(harness);
+    }
+  });
+});

@@ -1,0 +1,43 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Common",
+  "$defs": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "id": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^\\S+$" },
+    "nonEmptyString": { "type": "string", "minLength": 1 },
+    "sha1": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "dateTime": { "type": "string", "format": "date-time" },
+    "repositoryPath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+    },
+    "failureReason": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "retryable", "outcome"],
+      "properties": {
+        "code": { "$ref": "#/$defs/nonEmptyString" },
+        "message": { "$ref": "#/$defs/nonEmptyString" },
+        "retryable": { "type": "boolean" },
+        "outcome": { "type": "string", "enum": ["known", "unknown"] },
+        "details": { "type": "object" }
+      }
+    },
+    "checkResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "command", "result", "evidence"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "command": { "$ref": "#/$defs/nonEmptyString" },
+        "result": { "type": "string", "enum": ["passed", "failed", "skipped"] },
+        "evidence": {
+          "type": "array",
+          "items": { "$ref": "evidence-ref.schema.json" }
+        }
+      }
+    }
+  }
+}

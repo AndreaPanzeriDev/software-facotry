@@ -1,0 +1,9 @@
+{
+  "id": "mattpocock:code-review",
+  "repository": "https://github.com/mattpocock/skills",
+  "path": "skills/engineering/code-review",
+  "pinned_commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+  "track": "main",
+  "local_path": "skills/vendor/mattpocock/code-review",
+  "license": "MIT"
+}

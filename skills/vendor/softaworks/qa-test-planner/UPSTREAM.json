@@ -1,0 +1,9 @@
+{
+  "id": "softaworks:qa-test-planner",
+  "repository": "https://github.com/softaworks/agent-toolkit",
+  "path": "skills/qa-test-planner",
+  "pinned_commit": "3027f20f3181758385a1bb8c022d4041dfb4de84",
+  "track": "main",
+  "local_path": "skills/vendor/softaworks/qa-test-planner",
+  "license": "MIT"
+}

@@ -1,0 +1,21 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AttemptResult",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "attempt_id", "status", "head_sha", "summary", "artifacts", "checks", "findings", "uncertainties", "remaining_work"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schemaVersion" },
+    "attempt_id": { "$ref": "common.schema.json#/$defs/id" },
+    "status": { "type": "string", "enum": ["completed", "partial", "changes_requested", "needs_input", "blocked", "failed"] },
+    "head_sha": { "$ref": "common.schema.json#/$defs/sha1" },
+    "summary": { "type": "string" },
+    "artifacts": { "type": "array", "items": { "$ref": "evidence-ref.schema.json" } },
+    "checks": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/checkResult" } },
+    "findings": { "type": "array", "items": { "$ref": "finding.schema.json" } },
+    "uncertainties": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "remaining_work": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "result": { "type": "object" },
+    "failure_reason": { "$ref": "common.schema.json#/$defs/failureReason" }
+  }
+}

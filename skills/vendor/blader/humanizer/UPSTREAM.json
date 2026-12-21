@@ -1,0 +1,9 @@
+{
+  "id": "blader:humanizer",
+  "repository": "https://github.com/blader/humanizer",
+  "path": "SKILL.md",
+  "pinned_commit": "772ddef05eaca885ea74a24eb3ff56c96a200a3b",
+  "track": "main",
+  "local_path": "skills/vendor/blader/humanizer",
+  "license": "MIT"
+}

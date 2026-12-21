@@ -1,0 +1,282 @@
+[
+  {
+    "id": "mattpocock:tdd",
+    "repository": "https://github.com/mattpocock/skills",
+    "path": "skills/engineering/tdd",
+    "pinned_commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+    "track": "main",
+    "local_path": "skills/vendor/mattpocock/tdd",
+    "license": "MIT"
+  },
+  {
+    "id": "mattpocock:implement",
+    "repository": "https://github.com/mattpocock/skills",
+    "path": "skills/engineering/implement",
+    "pinned_commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+    "track": "main",
+    "local_path": "skills/vendor/mattpocock/implement",
+    "license": "MIT"
+  },
+  {
+    "id": "mattpocock:codebase-design",
+    "repository": "https://github.com/mattpocock/skills",
+    "path": "skills/engineering/codebase-design",
+    "pinned_commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+    "track": "main",
+    "local_path": "skills/vendor/mattpocock/codebase-design",
+    "license": "MIT"
+  },
+  {
+    "id": "mattpocock:code-review",
+    "repository": "https://github.com/mattpocock/skills",
+    "path": "skills/engineering/code-review",
+    "pinned_commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+    "track": "main",
+    "local_path": "skills/vendor/mattpocock/code-review",
+    "license": "MIT"
+  },
+  {
+    "id": "mattpocock:diagnosing-bugs",
+    "repository": "https://github.com/mattpocock/skills",
+    "path": "skills/engineering/diagnosing-bugs",
+    "pinned_commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+    "track": "main",
+    "local_path": "skills/vendor/mattpocock/diagnosing-bugs",
+    "license": "MIT"
+  },
+  {
+    "id": "mattpocock:domain-modeling",
+    "repository": "https://github.com/mattpocock/skills",
+    "path": "skills/engineering/domain-modeling",
+    "pinned_commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+    "track": "main",
+    "local_path": "skills/vendor/mattpocock/domain-modeling",
+    "license": "MIT"
+  },
+  {
+    "id": "mattpocock:ask-matt",
+    "repository": "https://github.com/mattpocock/skills",
+    "path": "skills/engineering/ask-matt",
+    "pinned_commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+    "track": "main",
+    "local_path": "skills/vendor/mattpocock/ask-matt",
+    "license": "MIT"
+  },
+  {
+    "id": "mattpocock:to-spec",
+    "repository": "https://github.com/mattpocock/skills",
+    "path": "skills/engineering/to-spec",
+    "pinned_commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+    "track": "main",
+    "local_path": "skills/vendor/mattpocock/to-spec",
+    "license": "MIT"
+  },
+  {
+    "id": "mattpocock:to-tickets",
+    "repository": "https://github.com/mattpocock/skills",
+    "path": "skills/engineering/to-tickets",
+    "pinned_commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+    "track": "main",
+    "local_path": "skills/vendor/mattpocock/to-tickets",
+    "license": "MIT"
+  },
+  {
+    "id": "mattpocock:implement-spec",
+    "repository": "https://github.com/mattpocock/skills",
+    "path": "skills/engineering/implement-spec",
+    "pinned_commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+    "track": "main",
+    "local_path": "skills/vendor/mattpocock/implement-spec",
+    "license": "MIT"
+  },
+  {
+    "id": "mattpocock:improve-codebase-architecture",
+    "repository": "https://github.com/mattpocock/skills",
+    "path": "skills/engineering/improve-codebase-architecture",
+    "pinned_commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+    "track": "main",
+    "local_path": "skills/vendor/mattpocock/improve-codebase-architecture",
+    "license": "MIT"
+  },
+  {
+    "id": "mattpocock:wayfinder",
+    "repository": "https://github.com/mattpocock/skills",
+    "path": "skills/engineering/wayfinder",
+    "pinned_commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+    "track": "main",
+    "local_path": "skills/vendor/mattpocock/wayfinder",
+    "license": "MIT"
+  },
+  {
+    "id": "mattpocock:resolving-merge-conflicts",
+    "repository": "https://github.com/mattpocock/skills",
+    "path": "skills/engineering/resolving-merge-conflicts",
+    "pinned_commit": "321658273cb1d20b76026717d027d505790106d4",
+    "track": "main",
+    "local_path": "skills/vendor/mattpocock/resolving-merge-conflicts",
+    "license": "MIT"
+  },
+  {
+    "id": "mattpocock:grilling",
+    "repository": "https://github.com/mattpocock/skills",
+    "path": "skills/productivity/grilling",
+    "pinned_commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
+    "track": "main",
+    "local_path": "skills/vendor/mattpocock/grilling",
+    "license": "MIT"
+  },
+  {
+    "id": "superpowers:verification-before-completion",
+    "repository": "https://github.com/obra/superpowers",
+    "path": "skills/verification-before-completion",
+    "pinned_commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+    "track": "main",
+    "local_path": "skills/vendor/superpowers/verification-before-completion",
+    "license": "MIT"
+  },
+  {
+    "id": "anthropics:testing-strategy",
+    "repository": "https://github.com/anthropics/knowledge-work-plugins",
+    "path": "engineering/skills/testing-strategy",
+    "pinned_commit": "cda82fc853026cda5cfac488ea6d931cf5c89859",
+    "track": "main",
+    "local_path": "skills/vendor/anthropics/testing-strategy",
+    "license": "Apache-2.0"
+  },
+  {
+    "id": "antfu:vitest",
+    "repository": "https://github.com/antfu/skills",
+    "path": "skills/vitest",
+    "pinned_commit": "33347c73b1227a4e15ee653fc4d617ac2e820b86",
+    "track": "main",
+    "local_path": "skills/vendor/antfu/vitest",
+    "license": "MIT"
+  },
+  {
+    "id": "currents-dev:playwright-best-practices",
+    "repository": "https://github.com/currents-dev/playwright-best-practices-skill",
+    "path": "playwright-best-practices",
+    "pinned_commit": "0b75b5835a87de1fdd202ba965f3bc5a27738fdf",
+    "track": "main",
+    "local_path": "skills/vendor/currents-dev/playwright-best-practices",
+    "license": "MIT"
+  },
+  {
+    "id": "softaworks:qa-test-planner",
+    "repository": "https://github.com/softaworks/agent-toolkit",
+    "path": "skills/qa-test-planner",
+    "pinned_commit": "3027f20f3181758385a1bb8c022d4041dfb4de84",
+    "track": "main",
+    "local_path": "skills/vendor/softaworks/qa-test-planner",
+    "license": "MIT"
+  },
+  {
+    "id": "ponytail:ponytail",
+    "repository": "https://github.com/DietrichGebert/ponytail",
+    "path": "skills/ponytail",
+    "pinned_commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+    "track": "main",
+    "local_path": "skills/vendor/ponytail/ponytail",
+    "license": "MIT"
+  },
+  {
+    "id": "ponytail:ponytail-review",
+    "repository": "https://github.com/DietrichGebert/ponytail",
+    "path": "skills/ponytail-review",
+    "pinned_commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+    "track": "main",
+    "local_path": "skills/vendor/ponytail/ponytail-review",
+    "license": "MIT"
+  },
+  {
+    "id": "ponytail:ponytail-audit",
+    "repository": "https://github.com/DietrichGebert/ponytail",
+    "path": "skills/ponytail-audit",
+    "pinned_commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+    "track": "main",
+    "local_path": "skills/vendor/ponytail/ponytail-audit",
+    "license": "MIT"
+  },
+  {
+    "id": "pbakaus:impeccable",
+    "repository": "https://github.com/pbakaus/impeccable",
+    "path": ".agents/skills/impeccable",
+    "pinned_commit": "cd6468b3fa292d0c1625ebf275e0221d14858b77",
+    "track": "main",
+    "local_path": "skills/vendor/pbakaus/impeccable",
+    "license": "Apache-2.0",
+    "generated_from": "skill/"
+  },
+  {
+    "id": "blader:humanizer",
+    "repository": "https://github.com/blader/humanizer",
+    "path": "SKILL.md",
+    "pinned_commit": "772ddef05eaca885ea74a24eb3ff56c96a200a3b",
+    "track": "main",
+    "local_path": "skills/vendor/blader/humanizer",
+    "license": "MIT"
+  },
+  {
+    "id": "robonuggets:calibrate",
+    "repository": "https://github.com/robonuggets/calibrate",
+    "path": "SKILL.md",
+    "pinned_commit": "c9bbde8b5f5822fb63d71db08cea7ec3a6bddc4e",
+    "track": "main",
+    "local_path": "skills/vendor/robonuggets/calibrate",
+    "license": "MIT"
+  },
+  {
+    "id": "supabase:supabase",
+    "repository": "https://github.com/supabase/agent-skills",
+    "path": "skills/supabase",
+    "pinned_commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+    "track": "main",
+    "local_path": "skills/vendor/supabase/supabase",
+    "license": "MIT"
+  },
+  {
+    "id": "super-board:ui-refine-loop",
+    "repository": "https://github.com/EricTechPro/super-board",
+    "path": "skills/ui-refine-loop",
+    "pinned_commit": "d0b7d5a6850614ca809477c1af43d5d7da408726",
+    "track": "main",
+    "local_path": "skills/vendor/super-board/ui-refine-loop",
+    "license": "MIT"
+  },
+  {
+    "id": "super-board:visual",
+    "repository": "https://github.com/EricTechPro/super-board",
+    "path": "skills/visual",
+    "pinned_commit": "d0b7d5a6850614ca809477c1af43d5d7da408726",
+    "track": "main",
+    "local_path": "skills/vendor/super-board/visual",
+    "license": "MIT"
+  },
+  {
+    "id": "super-board:git-sync",
+    "repository": "https://github.com/EricTechPro/super-board",
+    "path": "skills/git-sync",
+    "pinned_commit": "d0b7d5a6850614ca809477c1af43d5d7da408726",
+    "track": "main",
+    "local_path": "skills/vendor/super-board/git-sync",
+    "license": "MIT"
+  },
+  {
+    "id": "super-board:pr-security-review",
+    "repository": "https://github.com/EricTechPro/super-board",
+    "path": "skills/pr-security-review",
+    "pinned_commit": "d0b7d5a6850614ca809477c1af43d5d7da408726",
+    "track": "main",
+    "local_path": "skills/vendor/super-board/pr-security-review",
+    "license": "MIT"
+  },
+  {
+    "id": "cloudflare:security-audit",
+    "repository": "https://github.com/cloudflare/security-audit-skill",
+    "path": "skills/security-audit",
+    "pinned_commit": "ff8913ca900023b4b50b7d0db54fb9c321d7d29f",
+    "track": "main",
+    "local_path": "skills/vendor/cloudflare/security-audit",
+    "license": "MIT"
+  }
+]

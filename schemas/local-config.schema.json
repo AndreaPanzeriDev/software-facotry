@@ -1,0 +1,59 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "LocalConfig",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schemaVersion" },
+    "preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["config"],
+      "properties": {
+        "config": { "type": "object" }
+      }
+    },
+    "credentials": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type"],
+        "properties": {
+          "type": { "type": "string", "enum": ["env", "keychain"] },
+          "name": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "service": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "account": { "$ref": "common.schema.json#/$defs/nonEmptyString" }
+        }
+      }
+    },
+    "providers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default_profile"],
+      "properties": {
+        "default_profile": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+        "profiles": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/profile" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "model"],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": ["opencode", "claude_code", "codex", "openrouter"]
+        },
+        "model": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+        "options": { "type": "object" }
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "id": "robonuggets:calibrate",
+  "repository": "https://github.com/robonuggets/calibrate",
+  "path": "SKILL.md",
+  "pinned_commit": "c9bbde8b5f5822fb63d71db08cea7ec3a6bddc4e",
+  "track": "main",
+  "local_path": "skills/vendor/robonuggets/calibrate",
+  "license": "MIT"
+}

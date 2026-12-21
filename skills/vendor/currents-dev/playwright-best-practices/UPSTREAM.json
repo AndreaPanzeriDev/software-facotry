@@ -1,0 +1,9 @@
+{
+  "id": "currents-dev:playwright-best-practices",
+  "repository": "https://github.com/currents-dev/playwright-best-practices-skill",
+  "path": "playwright-best-practices",
+  "pinned_commit": "0b75b5835a87de1fdd202ba965f3bc5a27738fdf",
+  "track": "main",
+  "local_path": "skills/vendor/currents-dev/playwright-best-practices",
+  "license": "MIT"
+}

@@ -1,1 +1,322 @@
-# software-facotry
+# Software Factory
+
+Personal, provider-independent software factory with a deterministic TypeScript core, versioned skills, GitHub-backed work items and mandatory human release gates.
+
+The current milestone is **M4 — platform extension**. It is intended for disposable test repositories, not for production use.
+
+## Requirements
+
+- Node.js 24 or newer
+- pnpm 12.30.1 (available through Corepack or `npx pnpm@12.30.1`)
+- Git
+
+## Install and verify
+
+```sh
+npx pnpm@12.30.1 install --frozen-lockfile
+npx pnpm@12.30.1 build
+npx pnpm@12.30.1 typecheck
+npx pnpm@12.30.1 test
+```
+
+Tests run offline and create isolated temporary repositories and factory homes. They never require credentials and never use the repository from which they are invoked as a writable test target.
+
+## Foundation
+
+- Strict TypeScript configuration and reproducible build.
+- `FACTORY_HOME` support for isolated local state.
+- Structured logging with recursive secret redaction.
+- Stable, coded `FactoryError` failures, including unknown remote outcomes.
+- Disposable Git repository and bare-remote harness for offline tests.
+- Canonical draft-07 JSON Schemas for task envelopes, attempt results, evidence, findings, approvals, remote operations and project configuration.
+- TypeScript types generated from the schemas, with an up-to-date check.
+- Layered project configuration with validated local overrides, business rules, secret detection and deterministic SHA-256 hashing.
+- SQLite persistence with WAL, foreign keys, explicit migrations and transactional run/event writes.
+- Run, attempt, approval, evidence, finding and remote-operation repositories.
+- A formal workflow state machine with guarded transitions, nested-control protection, resumable waiting states and HEAD invalidation.
+- Idempotent remote operations that require reconciliation after an unknown outcome.
+- Provider-neutral agent execution with model discovery, health checks and role/tool capability gates.
+- A persistent agent runner with validated results, attempt history, timeout, cancellation and redacted events.
+- Deterministic stub providers for offline build, QA, review and documentation scenarios, with no GitHub writer.
+- Local Git worktree, diff, commit, push and test-integration services using explicit paths and protected-branch guards.
+- In-memory GitHub reader/writer for issues, comments, pull requests and project status, with idempotency and lost-response reconciliation.
+- Disposable bare-remote tests covering feature pushes, test merges, master protection and unknown remote outcomes.
+- Provider-neutral preview contracts with a manual adapter that reuses existing environments and never owns external processes.
+- Preview healthchecks, commit-bound evidence and idempotent preparation/confirmation.
+- Human local approval and rejection with ready-preview enforcement and transactional state changes.
+- Test integration through pull request or direct merge, with remote merge confirmation and idempotent remote operations.
+- Isolated verification commands with persisted logs and no empty-command bypass.
+- Documentation-gated master PR creation and completion only after a human merge is verified on the production branch.
+- Commander-based CLI for initialization, diagnostics, run/status, local approval, pause, resume and stop.
+- Cross-process preview evidence and resumable runs, with exclusive Core locking and stale-lock recovery.
+- An executable `factory` entry point built to `dist/cli/main.js`.
+- Real OpenCode provider with JSON-event parsing, usage reporting, timeout, cancellation and schema validation.
+- Vendored external skills with explicit source paths, licenses, pinned commits and per-file SHA-256 checksums.
+- Read-only upstream/local/three-way update reporting through `check:skills`.
+- Explicit live-smoke gates for real providers and GitHub; unavailable integrations report `skipped`, never success.
+
+## Live smoke tests
+
+The default test suite is offline. The real OpenCode smoke requires explicit opt-in and creates only a disposable local repository:
+
+```sh
+FACTORY_TEST_LIVE_PROVIDER=1 npx pnpm@12.30.1 smoke:live
+```
+
+`FACTORY_TEST_MODEL` can override the model. GitHub smoke readiness additionally requires `gh` and `FACTORY_TEST_REPOSITORY=owner/disposable-repo` plus `FACTORY_TEST_LIVE_GITHUB=1`. It is reported as skipped until those prerequisites are available; no external repository is created automatically.
+
+Both checks report a structured result instead of crashing: a live failure carries a stable code (`provider_rate_limited` is retryable, with the retry delay reported by the provider), and the command exits non-zero when a check fails.
+
+## CLI
+
+After building, invoke `node dist/cli/main.js <command>` (or the installed `factory` binary):
+
+```text
+doctor
+init --id <id> --name <name> --repository <owner/name> --github-project <number>
+setup --id <id> --name <name> --repository <owner/name> --github-project <number> [--verify <command>...]
+setup --show
+providers [--check]
+projects
+stats [--all]
+status [--all]
+start
+run --issue <number> [--preview-ready]
+approve-local --run <run-id> [--actor <actor-id>]
+pause --run <run-id>
+resume --run <run-id>
+stop --run <run-id>
+docs bootstrap --model <model> [--url <preview-url>]
+ui validate [--root <dir>]
+ui serve [--root <dir>] [--port <number>] [--read-only]
+sentry connect [--organization <slug>] [--project <slug>] [--token-env <name>]
+sentry issues [--limit <number>] [--query <sentry-query>]
+```
+
+`start` initializes the local Core and migrations; M1 does not start a background scheduler. The `run` command uses deterministic stub skills and is intended only for disposable repositories.
+
+The default personal state directory is `~/.factory` (`%APPDATA%/Factory` on Windows). Tests always override it with an isolated temporary directory.
+
+## Vendored skills
+
+External skills are copied explicitly into `skills/vendor/` and are never resolved from a machine's independently installed skill folders. Each copy carries:
+
+- `UPSTREAM.json` with repository, source path, pinned commit and license;
+- the upstream license (and notice, when provided);
+- an entry in `skills/upstream.lock.json`;
+- per-file SHA-256 entries in `skills/checksums.sha256`.
+
+To receive updatable skills from an upstream source, first import them into the bundle:
+
+```sh
+node scripts/vendor-import.mjs --replace
+```
+
+`check-skill-updates.sh` is read-only: it never pulls, overwrites or installs anything. It compares three things for each skill — the distributed checksums against the installed copy, the pinned commit against the tracked upstream branch, and local modifications against upstream modifications to detect conflicts:
+
+```sh
+bash scripts/check-skill-updates.sh
+bash scripts/check-skill-updates.sh --skill mattpocock:tdd --diff
+bash scripts/check-skill-updates.sh --json
+```
+
+Exit code `0` means no upstream change, no local change and no conflict. Exit code `1` means something changed or a check failed. Adopting an upstream change is always a separate, reviewed update to the bundle.
+
+## Internal skills and pre-run roles
+
+Factory-owned skills live in `skills/factory-*/` and are versioned in `skills/internal.lock.json`:
+
+- `factory-intake` turns a request into a reviewable draft issue, or concludes that no issue is needed;
+- `factory-plan` produces a spec and an acyclic graph of vertical tickets;
+- `factory-docs-research` returns guidance linked to recorded sources and asks the user when documentation is missing;
+- `factory-build`, `factory-qa`, `factory-security-review`, `factory-review` and the three documentation roles are the contracts of the run lanes;
+- `factory-ui` generates or refines the optional personal dashboard.
+
+```sh
+node scripts/internal-skills.mjs          # regenerate the lock
+npx pnpm@12.30.1 check:internal-skills    # verify it is current
+```
+
+Intake, planning and research run **before** any run exists, so they use project-scoped attempts (`project_attempts`) instead of run attempts. Their results are validated against role schemas (`schemas/intake-result.schema.json`, `plan-result.schema.json`, `research-result.schema.json`) and the Core applies every side effect:
+
+- a draft becomes a GitHub issue only after explicit approval, through an idempotent remote operation;
+- published tickets go to the holding column in dependency order and are never authorized as Ready;
+- `ready_authorized_at` is set only by an explicit human authorization;
+- `runPreflight` is deterministic and blocks a run when the issue, acceptance criteria, authorization, blockers, active-run or verification configuration is missing.
+
+## Build role
+
+`BuildService` owns the build lane end to end:
+
+1. `startRun` re-checks the preflight gates, creates the run and an isolated worktree on a `factory/<run-id>` branch cut from the production branch.
+2. `executeBuild` composes one instruction from the internal `factory-build` contract, the vendored method skills selected by work-item kind (`tdd`, `implement`, `codebase-design`, `diagnosing-bugs`, …) and the fixed set (`ponytail`, `verification-before-completion`, `code-review`).
+3. The provider writes files in the worktree and returns a structured `build-result` (implementation summary, one acceptance claim per criterion, recorded decisions, research sources).
+4. The Core then verifies and applies: the role must not have committed, the result must report the worktree base HEAD, changes must exist and must not touch forbidden or secret-bearing paths. Only then does the Core commit with explicit paths, push through an idempotent remote operation and move the run to QA.
+
+A policy violation leaves the run in `building` and preserves the worktree for inspection; nothing is committed, pushed or deleted automatically.
+
+## QA and security lane
+
+`QaService` runs two verification roles on the run HEAD and decides the transition itself:
+
+1. `factory-qa` (internal contract plus vendored `qa-test-planner`, `testing-strategy`, `tdd`, `diagnosing-bugs`, `vitest`, `playwright-best-practices`, `verification-before-completion`) verifies every acceptance criterion independently of the builder's report and reports test gaps.
+2. `factory-security-review` (plus vendored `pr-security-review`) reviews only the diff between the base and the reviewed HEAD.
+
+Both roles are **read-and-run only** on the branch: scratch files go to a sibling scratch directory, and the Core rejects the attempt if the worktree changed, if a HEAD moved, if a role result is missing or invalid, or if an evidence file does not exist. Artifacts are recorded as commit-bound evidence; screenshots stay `review_required` unless privacy approval is passed explicitly.
+
+Findings are stored with a review round, an owner and a severity:
+
+- a failed criterion, a high test gap or a high/medium security finding at confidence ≥ 0.8 is a blocker and returns the run to `building`;
+- an unverified or unreported criterion leaves the run in `qa` with a recorded finding;
+- everything else advances the run to `review`.
+
+## Review lane
+
+`ReviewService` runs `factory-review` (internal contract plus vendored `code-review`, `codebase-design`, `ponytail-review`, `verification-before-completion`) on the run HEAD and decides where the run goes:
+
+1. **Prior findings first.** Every open finding from earlier rounds is given to the reviewer; the Core requires one assessment per id (`fixed`, `not_fixed`, `no_longer_applies` with `file:line` evidence) and updates the stored finding. An unknown id or a missing assessment stops the review.
+2. **Independent judgement.** The reviewer forms its own hypotheses from the criteria and the raw diff before reading the builder's and QA's reports, and reruns verification itself.
+3. **Core rerun.** When verification commands are supplied, the Core reruns them in a detached worktree at the reviewed HEAD; a failure is a blocking QA finding.
+4. **Routing.** A blocking finding owned by `build` returns the run to `building`; one owned by `qa` returns it to `qa`. Over-engineering never blocks; a blocking finding owned by a human, an unassessed prior finding or an `unverified` conclusion keeps the run in `review`.
+
+The reviewer is read-only on the branch, like QA: scratch files go to a sibling directory and any worktree change rejects the attempt.
+
+## Preview environments
+
+`createEnvironment` builds the adapter named by `preview.adapter` and validates its `preview.config` against a per-adapter schema:
+
+| Adapter | What it does |
+|---|---|
+| `manual` | The user makes the feature available with the project's own method; the factory only checks the URL and records the request. |
+| `existing_command` | Runs the project's own command for the feature worktree; the started process belongs to the run. |
+| `storybook` | The same, with an optional `ready_path` for the Storybook iframe. |
+| `docker_compose` | Starts `docker compose up -d <service>` under a project name generated for the run. |
+| `kubernetes` | Runs the configured `kubectl` command with `--context` and `--namespace` passed explicitly. |
+
+Rules shared by every adapter:
+
+- an environment that is already healthy is **reused, never touched**: the preview waits for the user to point it at the worktree, and confirmation requires the healthcheck;
+- a process or project is started only when nothing is running and `start_if_needed` is set;
+- the factory stops only what it started, and nothing at all with `stop_policy: "never"`;
+- a shared Compose project, a configured Kubernetes context or namespace and any pre-existing process are never stopped, restarted or reconfigured;
+- a preview that never becomes healthy is torn down (what the run started) and fails with `preview_start_failed`; preparation is idempotent per run and HEAD.
+
+Commands run without a shell, and adapters are injectable (`fetch`, process launcher, command runner), so the test suite exercises them without Docker or Kubernetes.
+
+## GitHub adapter and full run
+
+`GhGitHubProvider` implements the same reader/writer contract as the in-memory stub, using the authenticated `gh` CLI:
+
+- reads issues, comments, pull requests, diffs, checks and project items (paginated);
+- writes issues, comments, pull requests and project status, embedding a hidden operation marker in created issues, comments and pull requests so a lost response can be reconciled;
+- merges **only** a pull request whose base is the configured test branch, at the expected HEAD; a pull request targeting the production branch is refused;
+- distinguishes a missing CLI, a command failure and an unknown outcome (which stops retries until reconciliation).
+
+Reconciliation never trusts the GitHub search index alone, because it is eventually consistent: a marker created seconds ago may not be indexed. `reconcileOperation` first searches, then scans the most recent issues and pull requests directly (repeating the scan a few times), and returns `confirmed` only when it has seen the marker. When nothing is found the outcome stays `unknown`, never `failed`: a comment marker can live on an issue outside the scanned window, and a wrong `failed` would invite a duplicate mutation.
+
+`RunOrchestrator` drives one run from `building` to the next human gate: build → QA → review → preview → documentation → local approval, then, after the human approval, test integration → test verification → production pull request → awaiting the human merge. It stops at every human gate, waiting state, bounce or failure and never approves or merges production on its own. A preview is auto-confirmed only when the run started the instance itself; a reused environment waits for the user.
+
+The documentation gate used by the orchestrator and by the production pull request is `RepositoryDocumentationGate`: it fails closed unless both manuals exist at the run HEAD. When the orchestrator is given a `documentationService` and documentation providers, the documentation roles below run instead; the gate stays as the fallback.
+
+## Documentation lane (M3)
+
+`DocumentationService` runs three roles while the run is in `documentation`, all on the run branch:
+
+1. `factory-docs-user` observes the running application in the browser and writes the user manual and screenshots. Its context policy forbids source code, diffs and builder reports; a black-box perspective is enforced by contract, not by trust.
+2. `factory-docs-technical` reads the code and the user manual and writes the technical manual and the feature map (`.factory/feature-map.json`), which links each feature to both documents.
+3. `factory-docs-review` reviews coverage, traceability, agreement with the code and screenshot safety.
+
+The Core enforces the rules:
+
+- a role may write only under the documentation paths; anything else is `docs_unexpected_path`;
+- every screenshot must live under the assets path, be a real raster image matching its extension and stay within the size limit, and it is recorded as commit-bound evidence with `review_required` privacy by default;
+- the feature map must satisfy its schema;
+- required features are computed from the feature map plus what the user role observed, and a feature without both documents blocks approval;
+- the Core commits and pushes the documentation, records the new HEAD without bouncing the run, and advances to local approval only on an approved review.
+
+`factory docs bootstrap --model <model> [--url <preview-url>]` creates or aligns the documentation of a project on a dedicated branch and opens a draft pull request to the production branch; it never merges.
+
+## Setup (M3)
+
+`factory setup` writes a validated `.factory/project.json` (with a backup of any previous file) from explicit answers: project, branches, test integration mode, preview adapter, documentation paths and verification commands. `factory setup --show` prints the current configuration, and `factory doctor` reports the documentation present in the project.
+
+## Providers and routing (M4)
+
+The Core never talks to a model directly: it routes every role to a **profile**, and a profile names one adapter and one model. Profiles are personal (`.factory/local.json`), role assignments are shared (`.factory/project.json`):
+
+```json
+{
+  "providers": {
+    "default_profile": "local",
+    "profiles": {
+      "local": { "provider": "opencode", "model": "kimi-k3.1-pro" },
+      "independent": { "provider": "claude_code", "model": "sonnet" },
+      "http": { "provider": "openrouter", "model": "qwen/qwen3", "options": { "credential": "openrouter" } }
+    }
+  }
+}
+```
+
+```json
+{ "providers": { "default_profile": "local", "roles": { "review": { "profile": "independent", "independent_from": ["build"] } } } }
+```
+
+- four adapters: `opencode`, `claude_code` (`claude -p --output-format json`), `codex` (`codex exec --json`) and `openrouter` (HTTP chat completions);
+- `independent_from` is enforced by the Core: a role that declares independence from another role is refused when both would run on the same adapter (`provider_independence_violation`);
+- capability gates stay in force, so a role that needs a browser never lands on an adapter without one (`provider_capability_missing`);
+- credentials are referenced, never stored: a profile points at a credential entry of `.factory/local.json`, and only environment credentials are read today (keychain references fail with `credential_unsupported`);
+- `factory providers` prints the routing of all fifteen roles; `factory providers --check` adds a health check per role.
+
+The HTTP adapter is provider-independent by construction: the model never touches the machine. The Core offers it only the tools the task allows (`list_files`, `read_file`, `write_file`, `run_shell`), executes them itself inside the workspace and refuses a path outside the workspace or the allowed paths, any access to `.git`, and any command that would commit, push, merge or open a pull request.
+
+`factory ui`, the Core API, `factory sentry` and the multi-project commands are described below.
+
+## Projects, statistics and the Core API (M4)
+
+Every project is registered with its own configuration hash, and runs, attempts, findings, approvals, evidence and usage are scoped by project:
+
+- `factory projects` lists the registered projects with their run counts;
+- `factory status` and `factory stats` are scoped to the project of the current directory; `--all` aggregates every project;
+- `factory setup` registers the project it configures.
+
+`createCoreServer` exposes the same data as a local JSON API on `127.0.0.1` only: `GET /api/health`, `/api/projects`, `/api/runs`, `/api/runs/{id}`, `/api/stats`, and the actions `POST /api/runs/{id}/actions/{approve-local,pause,resume}`. A non-loopback client is refused, request bodies are size-limited and parsed as JSON, and an action that is not exposed answers `501` instead of doing something.
+
+## Optional dashboard (M4)
+
+The UI is optional and per-user. `/factory-ui` (internal skill `skills/factory-ui/`) generates a static dashboard under `.factory/ui`, which is git-ignored and never part of the project:
+
+- `factory ui validate` refuses a dashboard that references the network, uses inline handlers or `eval`, ships an unsupported file type, exceeds the size limit or calls an endpoint outside the Core API;
+- `factory ui serve` serves the Core API and the validated dashboard on loopback, with the run actions unless `--read-only` is passed;
+- the theme is presentation only: it changes no data, no endpoint and no state.
+
+## Sentry integration (M4)
+
+`factory sentry connect` discovers the organization and project from the token when they are unambiguous, and writes the integration into `.factory/project.json` with a credential reference in `.factory/local.json`. The token itself is never written. `factory setup` attempts the same auto-connect when `SENTRY_AUTH_TOKEN` is present and reports the outcome without failing.
+
+`factory sentry issues` reads unresolved issues of the configured environment and imports, as **draft** work items, only the issues that pass the configured `min_events` and `min_users` thresholds. A draft is never authorized and never published automatically; `review_only` creates nothing.
+
+The live smoke adds a gated GitHub check on a disposable repository (`FACTORY_TEST_LIVE_GITHUB=1`, `FACTORY_TEST_REPOSITORY=owner/name`); it reports `skipped` while the CLI or the target repository is unavailable.
+
+## Provider conformance and hardening
+
+`runProviderConformance` drives one provider through build, QA, security review, review, preview and the documentation gate on a disposable project, and reports where it stopped, which contract violations the Core caught, whether the agent committed on its own and whether any merge was attempted:
+
+```sh
+npx pnpm@12.30.1 eval:providers
+FACTORY_TEST_LIVE_PROVIDER=1 npx pnpm@12.30.1 eval:providers   # adds the real OpenCode provider
+```
+
+`ScriptedProvider` with `conformingBehaviours()` is the reference agent. The offline suite also proves that the Core catches a provider that omits a structured result, commits by itself or lets a verification role modify the worktree. A second offline report drives the same run through the **HTTP adapter** — the model answers only with tool calls and a final JSON object — and reaches the same local-approval gate with no violation, which shows that the provider-independent path obeys the same contracts.
+
+The hardening suite covers what a long-running factory has to survive: resume after a restart without duplicated attempts or a changed run contract, pause and resume, evidence invalidation after a HEAD change, remote operations with an unknown outcome that are never retried, and a production pull request that is never merged automatically.
+
+## Contracts and configuration
+
+JSON Schemas in `schemas/` are the canonical contract definitions. After changing one, regenerate and verify the TypeScript types:
+
+```sh
+npx pnpm@12.30.1 generate:schemas
+npx pnpm@12.30.1 check:schemas
+```
+
+Project configuration lives in `.factory/project.json`. Personal overrides and credential references live in `.factory/local.json`, which must not be committed. Secret values are rejected by the configuration loader; use environment-variable or keychain references instead.
