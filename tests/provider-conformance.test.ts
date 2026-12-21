@@ -44,6 +44,7 @@ describe("provider conformance", () => {
     const report = await runProviderConformance(new ScriptedProvider(behaviours));
     expect(report.stop).toBe("failed");
     expect(report.violations).toContain("role_result_missing");
+    expect(report.failure).toMatchObject({ code: "role_result_missing" });
     expect(report.finalState).toBe("qa");
   });
 

@@ -120,6 +120,18 @@ export class ReviewService {
         `prior_findings must contain exactly one entry for each of these ids: ${[...knownPriorIds].join(", ") || "(none)"}.`,
         `Scratch directory: ${scratchPath}`,
       ].join("\n"),
+      workItem: {
+        issueNumber: workItem.githubIssueNumber,
+        title: workItem.title,
+        body: workItem.body,
+        acceptanceCriteria: workItem.acceptanceCriteria,
+      },
+      context: [
+        `Workspace (read and run only): ${worktreePath}`,
+        `Reviewed HEAD: ${headSha}`,
+        `Base SHA: ${run.baseSha}`,
+        `Scratch directory for temporary files: ${scratchPath}`,
+      ],
     });
 
     const task: TaskEnvelope = {

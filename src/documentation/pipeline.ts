@@ -298,6 +298,17 @@ export class DocumentationPipeline {
         `User documents: ${this.paths.user}/ · Technical documents: ${this.paths.technical}/ · Assets: ${this.paths.assets}/ · Feature map: ${this.paths.featureMap}`,
         `result must follow the ${role} contract.`,
       ].join("\n"),
+      workItem: {
+        issueNumber: context.workItem.github_issue_number,
+        title: context.workItem.title,
+        body: context.workItem.body,
+        acceptanceCriteria: context.workItem.acceptance_criteria,
+      },
+      context: [
+        `Workspace: ${context.worktreePath}`,
+        `Documented HEAD: ${head}`,
+        `Preview URL: ${context.previewUrl}`,
+      ],
     });
     const task: TaskEnvelope = {
       schema_version: 1,

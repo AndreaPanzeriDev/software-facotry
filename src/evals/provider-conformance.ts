@@ -141,10 +141,28 @@ export interface ConformanceReport {
   finalState: RunState;
   stop: StopReason;
   detail?: string;
+  /** Structured cause of a failure: the code and the validation errors behind it. */
+  failure?: { code: string; message: string; details?: Record<string, unknown> };
   steps: string[];
   violations: string[];
   agentCommits: number;
   attemptedMerge: boolean;
+}
+
+/** Keeps a failure diagnosable without replaying it: long validator output is trimmed. */
+function compactDetails(details: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const output: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(details)) {
+    if (Array.isArray(value)) {
+      output[key] = value.slice(0, 5);
+      if (value.length > 5) output[`${key}Total`] = value.length;
+    } else if (typeof value === "string" && value.length > 500) {
+      output[key] = `${value.slice(0, 500)}…`;
+    } else {
+      output[key] = value;
+    }
+  }
+  return output;
 }
 
 class EvalLauncher implements ProcessLauncher {
@@ -263,6 +281,13 @@ export async function runProviderConformance(provider: AgentProvider): Promise<C
       finalState: outcome.state,
       stop: outcome.stop,
       ...(outcome.detail ? { detail: outcome.detail } : {}),
+      ...(outcome.error ? {
+        failure: {
+          code: outcome.error.code,
+          message: outcome.error.message,
+          ...(outcome.error.details ? { details: compactDetails(outcome.error.details) } : {}),
+        },
+      } : {}),
       steps: outcome.steps,
       violations: [...violations],
       agentCommits,

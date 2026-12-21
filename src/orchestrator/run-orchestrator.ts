@@ -17,10 +17,18 @@ import type { WorkflowService } from "../workflow/service.js";
 
 export type StopReason = "human_gate" | "completed" | "changes_requested" | "unverified" | "waiting" | "failed";
 
+export interface AdvanceError {
+  code: string;
+  message: string;
+  details?: Readonly<Record<string, unknown>>;
+}
+
 export interface AdvanceResult {
   state: RunState;
   stop: StopReason;
   detail?: string;
+  /** Structured cause of a failure, so a live run can be diagnosed without re-reading logs. */
+  error?: AdvanceError;
   steps: string[];
 }
 
@@ -208,8 +216,15 @@ export class RunOrchestrator {
             return this.stop(runId, "failed", `run is ${run.state}`, steps);
         }
       } catch (error) {
-        const detail = error instanceof FactoryError ? `${error.code}: ${error.message}` : (error as Error).message;
-        return this.stop(runId, "failed", detail, steps);
+        if (error instanceof FactoryError) {
+          return this.stop(runId, "failed", `${error.code}: ${error.message}`, steps, {
+            code: error.code,
+            message: error.message,
+            ...(error.details ? { details: error.details } : {}),
+          });
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        return this.stop(runId, "failed", message, steps, { code: "unknown_error", message });
       }
     }
     return this.stop(runId, "waiting", "step limit reached", steps);
@@ -230,7 +245,13 @@ export class RunOrchestrator {
     return run.headSha;
   }
 
-  private stop(runId: string, stop: StopReason, detail: string | undefined, steps: string[]): AdvanceResult {
-    return { state: this.repository.getRun(runId).state, stop, steps, ...(detail ? { detail } : {}) };
+  private stop(runId: string, stop: StopReason, detail: string | undefined, steps: string[], error?: AdvanceError): AdvanceResult {
+    return {
+      state: this.repository.getRun(runId).state,
+      stop,
+      steps,
+      ...(detail ? { detail } : {}),
+      ...(error ? { error } : {}),
+    };
   }
 }

@@ -306,7 +306,19 @@ npx pnpm@12.30.1 eval:providers
 FACTORY_TEST_LIVE_PROVIDER=1 npx pnpm@12.30.1 eval:providers   # adds the real OpenCode provider
 ```
 
-`ScriptedProvider` with `conformingBehaviours()` is the reference agent. The offline suite also proves that the Core catches a provider that omits a structured result, commits by itself or lets a verification role modify the worktree. A second offline report drives the same run through the **HTTP adapter** — the model answers only with tool calls and a final JSON object — and reaches the same local-approval gate with no violation, which shows that the provider-independent path obeys the same contracts.
+ScriptedProvider with `conformingBehaviours()` is the reference agent. The offline suite also proves that the Core catches a provider that omits a structured result, commits by itself or lets a verification role modify the worktree. A second offline report drives the same run through the **HTTP adapter** — the model answers only with tool calls and a final JSON object — and reaches the same local-approval gate with no violation, which shows that the provider-independent path obeys the same contracts.
+
+A failure is reported with its code **and** the validation errors behind it (`failure.details`), so a live run can be diagnosed without replaying it.
+
+## Role prompts (M5)
+
+Every composed role prompt carries three things the agent cannot guess:
+
+1. **the work item** — issue number, title, description and numbered acceptance criteria;
+2. **factual context** — workspace, base and reviewed HEAD, scratch directory, preview URL, documentation paths;
+3. **the attempt envelope** — the exact top-level fields, the allowed `status`, and the rule that `checks` and `findings` stay empty because the Core derives them from `result`. An `artifacts` entry is accepted only with the full evidence shape.
+
+This was found by the first live conformance: an agent that was given the contract but not the work item answered `needs_input`, and its envelope failed validation on an invented `checks` entry. Both are now impossible to hit silently — the first is fixed by the prompt, the second stays visible as `contract_validation_failed` with the offending fields.
 
 The hardening suite covers what a long-running factory has to survive: resume after a restart without duplicated attempts or a changed run contract, pause and resume, evidence invalidation after a HEAD change, remote operations with an unknown outcome that are never retried, and a production pull request that is never merged automatically.
 

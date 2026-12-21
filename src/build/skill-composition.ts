@@ -30,6 +30,8 @@ export function composeBuildPrompt(input: {
   vendored: Array<{ id: string; version: string; prompt: string }>;
   constraints: string[];
   outputContract: string;
+  workItem?: { issueNumber: number | null; title: string; body: string; acceptanceCriteria: string[] };
+  context?: string[];
 }): ComposedPrompt {
   return composeRolePrompt({ title: "Factory build task", ...input });
 }

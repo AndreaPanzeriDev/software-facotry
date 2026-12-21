@@ -154,6 +154,17 @@ export class BuildService {
         "acceptance_claims array entries need criterion, implementation and evidence fields; decisions entries need question, choice, rationale and alternatives.",
         "A claim is not a verification: QA checks every claim independently.",
       ].join("\n"),
+      workItem: {
+        issueNumber: workItem.githubIssueNumber,
+        title: workItem.title,
+        body: workItem.body,
+        acceptanceCriteria: workItem.acceptanceCriteria,
+      },
+      context: [
+        `Workspace: ${worktreePath}`,
+        `Base SHA (the worktree HEAD): ${run.baseSha}`,
+        `Branch: ${run.baseBranch} is the base; your changes stay uncommitted in the worktree.`,
+      ],
     });
 
     const task: TaskEnvelope = {

@@ -128,6 +128,18 @@ export class QaService {
           "result must contain acceptance_results (one entry per acceptance criterion) and test_gaps.",
           `Scratch directory: ${scratchPath}`,
         ].join("\n"),
+        workItem: {
+          issueNumber: workItem.githubIssueNumber,
+          title: workItem.title,
+          body: workItem.body,
+          acceptanceCriteria: workItem.acceptanceCriteria,
+        },
+        context: [
+          `Workspace (read and run only): ${worktreePath}`,
+          `Reviewed HEAD: ${headSha}`,
+          `Base SHA: ${run.baseSha}`,
+          `Scratch directory for temporary files: ${scratchPath}`,
+        ],
       }),
       inputs: { scratch_path: scratchPath, base_sha: run.baseSha, head_sha: headSha },
     });
@@ -177,6 +189,18 @@ export class QaService {
           `head_sha must be ${headSha}.`,
           "result must contain scope (base_sha, head_sha, files_reviewed) and findings (possibly empty).",
         ].join("\n"),
+        workItem: {
+          issueNumber: workItem.githubIssueNumber,
+          title: workItem.title,
+          body: workItem.body,
+          acceptanceCriteria: workItem.acceptanceCriteria,
+        },
+        context: [
+          `Workspace (read and run only): ${worktreePath}`,
+          `Reviewed HEAD: ${headSha}`,
+          `Base SHA: ${run.baseSha}`,
+          `Review only the diff between the base SHA and the reviewed HEAD, for example: git diff ${run.baseSha}..${headSha}`,
+        ],
       }),
       inputs: { base_sha: run.baseSha, head_sha: headSha },
     });
