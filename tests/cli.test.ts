@@ -150,4 +150,21 @@ describe("factory CLI", () => {
       await workspace.cleanup();
     }
   });
+
+  it("refuses a real run without arguments, without authorization and without provider profiles", async () => {
+    const { workspace, harness } = await createCliHarness();
+    try {
+      await initProject(harness);
+      expect(await runCli(["work"], harness.runtime)).toBe(1);
+      expect(lastJson(harness.errors).error).toBe("work_argument_missing");
+
+      expect(await runCli(["work", "--issue", "42", "--title", "Work", "--accept", "It works"], harness.runtime)).toBe(1);
+      expect(lastJson(harness.errors).error).toBe("preflight_failed");
+
+      expect(await runCli(["work", "--issue", "42", "--authorize"], harness.runtime)).toBe(1);
+      expect(lastJson(harness.errors).error).toBe("provider_profile_not_found");
+    } finally {
+      await workspace.cleanup();
+    }
+  });
 });

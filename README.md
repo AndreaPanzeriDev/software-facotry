@@ -81,6 +81,8 @@ projects
 stats [--all]
 status [--all]
 start
+work --issue <number> [--title <title>] [--body <body>] [--accept <criterion>...] [--authorize]
+work --run <run-id> [--confirm-preview] [--actor <actor-id>] [--max-steps <number>]
 run --issue <number> [--preview-ready]
 approve-local --run <run-id> [--actor <actor-id>]
 pause --run <run-id>
@@ -93,9 +95,26 @@ sentry connect [--organization <slug>] [--project <slug>] [--token-env <name>]
 sentry issues [--limit <number>] [--query <sentry-query>]
 ```
 
-`start` initializes the local Core and migrations; M1 does not start a background scheduler. The `run` command uses deterministic stub skills and is intended only for disposable repositories.
+`start` initializes the local Core and migrations; there is no background scheduler. The `run` command uses deterministic stub skills and is intended only for disposable repositories; `work` is the command that drives a real run.
 
 The default personal state directory is `~/.factory` (`%APPDATA%/Factory` on Windows). Tests always override it with an isolated temporary directory.
+
+## Running real work (M5)
+
+`factory work` is the command that connects the pieces: it resolves the work item, builds the services from the project configuration, routes every role through the provider profiles and drives the run on the deterministic lanes.
+
+```sh
+factory work --issue 42 --title "Add CSV export" --accept "The orders page offers a CSV download" --authorize
+factory work --run run-42-…            # continue after a gate
+```
+
+- `--issue` imports the issue when it is not known yet (acceptance criteria are required), then starts a run or resumes the active one. `--authorize` is the explicit human decision that makes the work item Ready; without it the preflight fails.
+- `--run` continues a specific run and tells you the next human action in `next`.
+- `--confirm-preview` is the human decision that the environment now serves the worktree; the Core records the evidence and moves on.
+- `approve-local` stays a separate human command: `work` never approves on your behalf.
+- When the production pull request is merged by a human, `work` observes it — the pull request is confirmed merged and the merge commit must be reachable from the production branch — and only then records the approval and closes the run. It never merges.
+- Providers come from the profiles in `.factory/local.json` and the role assignments in `.factory/project.json`; independence and capability gates are enforced, and a missing profile fails with `provider_profile_not_found`.
+- The output carries `routes` (role, profile, provider, model), `steps`, `next` and, on failure, `failure` with its code and details.
 
 ## Vendored skills
 

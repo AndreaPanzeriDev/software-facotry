@@ -16,6 +16,7 @@ import { WorkRepository } from "../persistence/work.js";
 import { validateDashboard } from "../ui/index.js";
 import { startUiServer } from "../ui/serve.js";
 import { executeRun, approveLocal } from "./run-command.js";
+import { executeWork } from "./work-command.js";
 import { loadConfig, openCliContext, projectRoot, type CliContext, type CliRuntime } from "./runtime.js";
 
 export async function runCli(args: string[], runtime: CliRuntime): Promise<number> {
@@ -468,6 +469,34 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
       await withContext(runtime, async (context) => {
         const projectId = options.all ? null : await currentProjectId(runtime);
         runtime.stdout(JSON.stringify(new StatsService(context.database).forProject(projectId)));
+      });
+    });
+
+  program.command("work")
+    .description("Start or continue a real run on the deterministic lanes with the routed providers")
+    .option("--issue <number>", "GitHub issue to work on", Number)
+    .option("--run <runId>", "Continue an existing run")
+    .option("--title <title>", "Work item title when the issue is not imported yet")
+    .option("--body <body>", "Work item description")
+    .option("--accept <criterion...>", "Acceptance criteria")
+    .option("--authorize", "Authorize the work item as Ready (human decision)")
+    .option("--confirm-preview", "Confirm that the environment serves the worktree (human decision)")
+    .option("--actor <actorId>", "Human actor recorded when a production merge is observed", "cli-user")
+    .option("--max-steps <number>", "Maximum lane steps", Number)
+    .action(async (options) => {
+      await withContext(runtime, async (context) => {
+        const result = await executeWork(context, {
+          ...(options.issue === undefined ? {} : { issue: options.issue as number }),
+          ...(options.run ? { runId: options.run as string } : {}),
+          ...(options.title ? { title: options.title as string } : {}),
+          ...(options.body ? { body: options.body as string } : {}),
+          ...(options.accept ? { accept: options.accept as string[] } : {}),
+          authorize: Boolean(options.authorize),
+          confirmPreview: Boolean(options.confirmPreview),
+          actor: options.actor as string,
+          ...(options.maxSteps ? { maxSteps: options.maxSteps as number } : {}),
+        });
+        runtime.stdout(JSON.stringify(result));
       });
     });
 

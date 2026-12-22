@@ -42,7 +42,8 @@ export class BaseAgentRunner {
   }): Promise<AttemptResult> {
     const { provider, task } = input;
     const { ordinal } = this.store.prepare(task);
-    const model = input.model ?? "stub-model";
+    // Without an explicit model, the attempt uses the model the provider offers first.
+    const model = input.model ?? (await provider.discoverModels())[0]?.model ?? "stub-model";
     await resolveModelForTask(provider, task, model);
     this.store.create({
       id: task.attempt_id,

@@ -1,0 +1,162 @@
+import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { StubGitHubProvider } from "../src/adapters/github/index.js";
+import { openCliContext, type CliContext, type CliRuntime } from "../src/cli/runtime.js";
+import { executeWork, type WorkDependencies } from "../src/cli/work-command.js";
+import { createEnvironment, type ProcessLauncher, type StartedProcess } from "../src/environments/index.js";
+import { conformingBehaviours } from "../src/evals/index.js";
+import { writeProjectConfiguration } from "../src/setup/index.js";
+import { approvedReview, technicalBehaviour, userBehaviour } from "./helpers/documentation.js";
+import { RoleProvider } from "./helpers/providers.js";
+import { createTestRepository, createTestWorkspace } from "./helpers/workspace.js";
+
+const CRITERION = "The file answer.txt contains the text 42";
+
+class EvalLauncher implements ProcessLauncher {
+  start(): StartedProcess {
+    return { pid: 4242, stop: async () => undefined };
+  }
+}
+
+interface Fixture {
+  context: CliContext;
+  dependencies: WorkDependencies;
+  release(): Promise<void>;
+}
+
+async function prepared(): Promise<Fixture> {
+  const workspace = await createTestWorkspace();
+  const repositoryPath = await createTestRepository(workspace);
+  await writeProjectConfiguration(repositoryPath, {
+    id: "portal",
+    name: "Portal",
+    repository: "example-org/portal",
+    githubProject: 1,
+    verification: [{ id: "answer", command: "test -f answer.txt" }],
+    preview: {
+      adapter: "existing_command",
+      command: ["eval-preview"],
+      url: "http://127.0.0.1:4321",
+      healthPath: "/health",
+      reuseRunning: false,
+      startIfNeeded: true,
+    },
+  });
+  await writeFile(resolve(repositoryPath, ".factory/local.json"), JSON.stringify({
+    schema_version: 1,
+    providers: { default_profile: "scripted", profiles: { scripted: { provider: "opencode", model: "stub-model" } } },
+  }), "utf8");
+
+  const runtime: CliRuntime = {
+    cwd: repositoryPath,
+    env: { FACTORY_HOME: workspace.factoryHome },
+    stdout: () => undefined,
+    stderr: () => undefined,
+  };
+  const context = await openCliContext(runtime);
+  const environment = await createEnvironment({
+    adapter: "existing_command",
+    reuse_running: false,
+    start_if_needed: true,
+    stop_policy: "only_owned",
+    url: "http://127.0.0.1:4321",
+    healthcheck: { path: "/health", expected_status: 200, timeout_seconds: 1 },
+    config: { command: ["eval-preview"], start_timeout_seconds: 2 },
+  }, {
+    fetch: (async () => new Response(null, { status: 200 })) as unknown as typeof fetch,
+    launcher: new EvalLauncher(),
+  });
+
+  const provider = new RoleProvider({
+    ...conformingBehaviours(),
+    docs_user: userBehaviour(),
+    docs_technical: technicalBehaviour(),
+    docs_review: approvedReview,
+  });
+
+  return {
+    context,
+    dependencies: { providerFactory: () => provider, github: new StubGitHubProvider(), environment },
+    release: async () => {
+      context.database.close();
+      await context.release();
+      await workspace.cleanup();
+    },
+  };
+}
+
+describe("factory work", () => {
+  it("starts a run on an authorized work item and stops at the local approval gate", async () => {
+    const fixture = await prepared();
+    try {
+      const result = await executeWork(fixture.context, {
+        issue: 7,
+        title: "Create answer.txt",
+        body: "The project must contain a file named answer.txt with the text 42.",
+        accept: [CRITERION],
+        authorize: true,
+      }, fixture.dependencies);
+
+      expect(result).toMatchObject({ state: "local_approval", stop: "human_gate" });
+      expect(result.failure).toBeUndefined();
+      expect(result.steps).toEqual(["build", "qa", "review", "preview", "documentation"]);
+      expect(result.next).toContain("approve-local");
+      expect(result.routes.map((route) => route.role)).toEqual([
+        "build", "qa", "security_review", "review", "docs_user", "docs_technical", "docs_review",
+      ]);
+      expect(result.routes.every((route) => route.profile === "scripted")).toBe(true);
+
+      const run = fixture.context.repository.getRun(result.runId);
+      expect(run.state).toBe("local_approval");
+      const documentationAttempt = fixture.context.database
+        .prepare("SELECT role, model, status FROM attempts WHERE run_id = ? AND role = 'docs_user'")
+        .get(result.runId) as { role: string; model: string; status: string };
+      // The documentation lane has no explicit model: it uses the model the provider offers.
+      expect(documentationAttempt).toMatchObject({ role: "docs_user", model: "stub-model", status: "succeeded" });
+    } finally {
+      await fixture.release();
+    }
+  });
+
+  it("refuses a work item that is not imported, has no criteria or is not authorized", async () => {
+    const fixture = await prepared();
+    try {
+      await expect(executeWork(fixture.context, { issue: 8, title: "No criteria" }, fixture.dependencies))
+        .rejects.toMatchObject({ code: "work_item_criteria_missing" });
+
+      await expect(executeWork(fixture.context, {}, fixture.dependencies))
+        .rejects.toMatchObject({ code: "work_argument_missing" });
+
+      const unauthorized = executeWork(fixture.context, { issue: 9, title: "Not authorized", accept: [CRITERION] }, fixture.dependencies);
+      await expect(unauthorized).rejects.toMatchObject({ code: "preflight_failed" });
+      await unauthorized.catch((error: { details?: { checks?: Array<{ id: string; status: string }> } }) => {
+        expect(error.details?.checks).toContainEqual(expect.objectContaining({ id: "ready_authorized", status: "failed" }));
+      });
+    } finally {
+      await fixture.release();
+    }
+  });
+
+  it("continues a run at a human gate without acting on its own", async () => {
+    const fixture = await prepared();
+    try {
+      const first = await executeWork(fixture.context, {
+        issue: 11, title: "Create answer.txt", accept: [CRITERION], authorize: true,
+      }, fixture.dependencies);
+      expect(first.state).toBe("local_approval");
+
+      const again = await executeWork(fixture.context, { runId: first.runId }, fixture.dependencies);
+      expect(again).toMatchObject({ runId: first.runId, state: "local_approval", stop: "human_gate", steps: [] });
+      expect(again.next).toContain("approve-local");
+
+      await expect(executeWork(fixture.context, { runId: first.runId, confirmPreview: true }, fixture.dependencies))
+        .rejects.toMatchObject({ code: "preview_confirmation_invalid" });
+
+      await expect(executeWork(fixture.context, { runId: "run-that-does-not-exist" }, fixture.dependencies))
+        .rejects.toThrow();
+    } finally {
+      await fixture.release();
+    }
+  });
+});
