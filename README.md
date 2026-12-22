@@ -110,7 +110,7 @@ factory work --run run-42-…            # continue after a gate
 
 - `--issue` imports the issue when it is not known yet (acceptance criteria are required), then starts a run or resumes the active one. `--authorize` is the explicit human decision that makes the work item Ready; without it the preflight fails.
 - `--run` continues a specific run and tells you the next human action in `next`.
-- `--confirm-preview` is the human decision that the environment now serves the worktree; the Core records the evidence and moves on.
+- `--confirm-preview` is the human decision that the environment now serves the worktree; the Core records the evidence and moves on. It is also accepted at `local_approval` to reconfirm the preview for the current HEAD; a documentation-only commit carries an existing preview confirmation forward because it does not change what was previewed.
 - `approve-local` stays a separate human command: `work` never approves on your behalf.
 - Hosted merges happen on GitHub, so the Core fetches the branch before acting on a merge it did not create: the test branch before confirming the test merge and before test verification, the production branch before the merge preview and before checking that a human merge is reachable. A merge it cannot see after fetching is refused (`test_merge_unverified`, `master_merge_unverified`), and an unreachable remote fails with retryable `remote_fetch_failed`.
 - When the production pull request is merged by a human, `work` observes it — the pull request is confirmed merged, production is fetched and the merge commit must be reachable from it — and only then records the approval and closes the run. It never merges.

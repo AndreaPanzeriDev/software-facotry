@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { FactoryError } from "../errors/factory-error.js";
 import { AgentRunner } from "../agents/runner.js";
 import type { AgentProvider } from "../agents/provider.js";
@@ -58,6 +59,7 @@ export class DocumentationService {
       });
     }
     const item = this.work.getWorkItem(run.workItemId);
+    let previewedHead = run.headSha;
 
     const pipeline = new DocumentationPipeline(this.git, this.paths, {
       runner: new AgentRunner(this.repository, { roleResultSchemas: ROLE_SCHEMAS }),
@@ -82,6 +84,28 @@ export class DocumentationService {
           reference: (pushed) => pushed,
         });
         this.workflow.registerDocumentationCommit(run.id, { headSha: sha, paths });
+        // A documentation-only change does not alter what the preview showed. When the
+        // preview was ready at the previous HEAD, carry that confirmation to the new one
+        // so local approval is still possible without re-confirming the same environment.
+        if (this.repository.hasEvidence(`evidence-preview-${run.id}-${previewedHead.slice(0, 12)}`)) {
+          this.repository.recordEvidence({
+            id: `evidence-preview-${run.id}-${sha.slice(0, 12)}`,
+            runId: run.id,
+            type: "report",
+            uri: `preview://${run.id}/${sha}`,
+            sha256: createHash("sha256").update(JSON.stringify({ runId: run.id, previousHead: previewedHead, headSha: sha, paths })).digest("hex"),
+            headSha: sha,
+            mediaType: "text/uri-list",
+            privacy: "local",
+            metadata: {
+              previewId: `preview-${run.id}-${sha.slice(0, 12)}`,
+              status: "ready",
+              carriedFromHeadSha: previewedHead,
+              reason: "documentation-only commit",
+            },
+          });
+        }
+        previewedHead = sha;
         return sha;
       },
       onScreenshot: (record) => {

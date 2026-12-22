@@ -169,6 +169,47 @@ describe("DocumentationService", () => {
     }
   });
 
+  it("carries a ready preview across a documentation-only commit", async () => {
+    const harness = await createDocumentationHarness();
+    try {
+      harness.database.repository.recordEvidence({
+        id: `evidence-preview-${harness.runId}-${harness.headSha.slice(0, 12)}`,
+        runId: harness.runId,
+        type: "report",
+        uri: "http://127.0.0.1:4321",
+        sha256: "b".repeat(64),
+        headSha: harness.headSha,
+        mediaType: "text/uri-list",
+        privacy: "local",
+        metadata: {},
+      });
+      const result = await execute(harness, userBehaviour(), technicalBehaviour());
+      expect(result.status).toBe("approved");
+      const carriedId = `evidence-preview-${harness.runId}-${result.headSha.slice(0, 12)}`;
+      expect(harness.database.repository.hasEvidence(carriedId)).toBe(true);
+      const row = harness.database.database.prepare("SELECT head_sha, metadata_json FROM evidence WHERE id = ?").get(carriedId) as { head_sha: string; metadata_json: string };
+      expect(row.head_sha).toBe(result.headSha);
+      expect(JSON.parse(row.metadata_json)).toMatchObject({
+        carriedFromHeadSha: harness.headSha,
+        reason: "documentation-only commit",
+        status: "ready",
+      });
+    } finally {
+      await cleanup(harness);
+    }
+  });
+
+  it("does not invent preview readiness when no preview was confirmed", async () => {
+    const harness = await createDocumentationHarness();
+    try {
+      const result = await execute(harness, userBehaviour(), technicalBehaviour());
+      expect(result.status).toBe("approved");
+      expect(harness.database.repository.hasEvidence(`evidence-preview-${harness.runId}-${result.headSha.slice(0, 12)}`)).toBe(false);
+    } finally {
+      await cleanup(harness);
+    }
+  });
+
   it("gives the technical role the exact contract of the feature map", async () => {
     const harness = await createDocumentationHarness();
     try {

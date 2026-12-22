@@ -92,6 +92,45 @@ describe("manual preview and human gates", () => {
     }
   });
 
+  it("reconfirms the preview at local approval without changing the state", async () => {
+    const harness = await createDatabaseHarness();
+    try {
+      advanceToLocalApproval(harness.workflow);
+      const { previews, gates } = services(harness);
+      await previews.confirmAtApproval({ runId: "run-1", headSha, worktreePath: "/tmp/worktree", reuseRunning: true });
+      expect(harness.workflow.getRun("run-1").state).toBe("local_approval");
+      expect(harness.database.prepare("SELECT head_sha, metadata_json FROM evidence WHERE id = ?").get(`evidence-preview-run-1-${headSha.slice(0, 12)}`))
+        .toMatchObject({ head_sha: headSha });
+      gates.approveLocal({ runId: "run-1", headSha, approvalId: "approval-1", actorId: "user-1" });
+      expect(harness.workflow.getRun("run-1").state).toBe("test_integration");
+    } finally {
+      await harness.cleanup();
+    }
+  });
+
+  it("refuses to reconfirm when the preview healthcheck fails or the state is wrong", async () => {
+    const harness = await createDatabaseHarness();
+    try {
+      advanceToLocalApproval(harness.workflow);
+      const unhealthy = services(harness, false);
+      await expect(unhealthy.previews.confirmAtApproval({ runId: "run-1", headSha, worktreePath: "/tmp/worktree", reuseRunning: true }))
+        .rejects.toMatchObject({ code: "preview_not_ready" });
+      expect(harness.database.prepare("SELECT COUNT(*) AS count FROM evidence").get()).toMatchObject({ count: 0 });
+
+      const wrongState = await createDatabaseHarness();
+      try {
+        advanceToPreview(wrongState.workflow);
+        const { previews } = services(wrongState);
+        await expect(previews.confirmAtApproval({ runId: "run-1", headSha, worktreePath: "/tmp/worktree", reuseRunning: true }))
+          .rejects.toMatchObject({ code: "invalid_preview_state" });
+      } finally {
+        await wrongState.cleanup();
+      }
+    } finally {
+      await harness.cleanup();
+    }
+  });
+
   it("rejects local approval without a ready preview", async () => {
     const harness = await createDatabaseHarness();
     try {

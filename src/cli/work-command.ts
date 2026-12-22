@@ -274,18 +274,30 @@ export async function executeWork(
 
   if (options.confirmPreview) {
     const run = repository.getRun(runId);
-    if (run.state !== "preview") {
-      throw new FactoryError({ code: "preview_confirmation_invalid", message: `The run is in ${run.state}, not in preview` });
+    if (run.state === "local_approval") {
+      await previews.confirmAtApproval({
+        runId,
+        headSha: run.headSha!,
+        worktreePath: git.worktreePathFor(runId),
+        reuseRunning: config.preview.reuse_running,
+        startIfNeeded: config.preview.start_if_needed,
+      });
+    } else if (run.state === "preview") {
+      const headSha = run.headSha!;
+      await previews.prepare({
+        runId,
+        headSha,
+        worktreePath: git.worktreePathFor(runId),
+        reuseRunning: config.preview.reuse_running,
+        startIfNeeded: config.preview.start_if_needed,
+      });
+      await previews.confirmReady(runId, headSha);
+    } else {
+      throw new FactoryError({
+        code: "preview_confirmation_invalid",
+        message: `The run is in ${run.state}, not in preview or awaiting local approval`,
+      });
     }
-    const headSha = run.headSha!;
-    await previews.prepare({
-      runId,
-      headSha,
-      worktreePath: git.worktreePathFor(runId),
-      reuseRunning: config.preview.reuse_running,
-      startIfNeeded: config.preview.start_if_needed,
-    });
-    await previews.confirmReady(runId, headSha);
   }
 
   const outcome = await orchestrator.advance(runId);

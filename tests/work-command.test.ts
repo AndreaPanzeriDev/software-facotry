@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { StubGitHubProvider } from "../src/adapters/github/index.js";
+import { approveLocal } from "../src/cli/run-command.js";
 import { openCliContext, type CliContext, type CliRuntime } from "../src/cli/runtime.js";
 import { executeWork, type WorkDependencies } from "../src/cli/work-command.js";
 import { createEnvironment, type ProcessLauncher, type StartedProcess } from "../src/environments/index.js";
@@ -114,6 +115,12 @@ describe("factory work", () => {
         .get(result.runId) as { role: string; model: string; status: string };
       // The documentation lane has no explicit model: it uses the model the provider offers.
       expect(documentationAttempt).toMatchObject({ role: "docs_user", model: "stub-model", status: "succeeded" });
+
+      // The documentation commit moved HEAD; the preview confirmation carries over so local approval works.
+      const approved = await approveLocal(fixture.context, result.runId, "user-1");
+      expect(approved.state).toBe("test_integration");
+      expect(fixture.context.database.prepare("SELECT kind, actor_id FROM approvals WHERE run_id = ?").get(result.runId))
+        .toMatchObject({ kind: "local", actor_id: "user-1" });
     } finally {
       await fixture.release();
     }
@@ -150,8 +157,13 @@ describe("factory work", () => {
       expect(again).toMatchObject({ runId: first.runId, state: "local_approval", stop: "human_gate", steps: [] });
       expect(again.next).toContain("approve-local");
 
+      const reconfirmed = await executeWork(fixture.context, { runId: first.runId, confirmPreview: true }, fixture.dependencies);
+      expect(reconfirmed).toMatchObject({ runId: first.runId, state: "local_approval", stop: "human_gate" });
+
+      fixture.context.workflow.pause(first.runId, "test");
       await expect(executeWork(fixture.context, { runId: first.runId, confirmPreview: true }, fixture.dependencies))
         .rejects.toMatchObject({ code: "preview_confirmation_invalid" });
+      fixture.context.workflow.resume(first.runId);
 
       await expect(executeWork(fixture.context, { runId: "run-that-does-not-exist" }, fixture.dependencies))
         .rejects.toThrow();
