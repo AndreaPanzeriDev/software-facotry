@@ -165,6 +165,7 @@ export class BuildService {
         `Base SHA (the worktree HEAD): ${run.baseSha}`,
         `Branch: ${run.baseBranch} is the base; your changes stay uncommitted in the worktree.`,
       ],
+      resultSchemaFile: "build-result.schema.json",
     });
 
     const task: TaskEnvelope = {

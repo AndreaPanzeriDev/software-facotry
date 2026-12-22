@@ -32,6 +32,7 @@ export function composeBuildPrompt(input: {
   outputContract: string;
   workItem?: { issueNumber: number | null; title: string; body: string; acceptanceCriteria: string[] };
   context?: string[];
+  resultSchemaFile?: string;
 }): ComposedPrompt {
   return composeRolePrompt({ title: "Factory build task", ...input });
 }

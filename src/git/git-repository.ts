@@ -207,6 +207,30 @@ export class GitRepository {
     return output.split("\n").filter(Boolean);
   }
 
+  /**
+   * Discards uncommitted changes under the given repository-relative paths in a worktree:
+   * tracked files are restored and untracked files are removed. Nothing else is touched.
+   */
+  async discardChanges(input: { worktreePath: string; paths: string[] }): Promise<void> {
+    const path = resolve(input.worktreePath);
+    if (input.paths.length === 0) return;
+    for (const entry of input.paths) {
+      if (isAbsolute(entry) || entry.split(/[\\/]/).includes("..")) {
+        throw new FactoryError({ code: "invalid_discard_path", message: `Invalid path: ${entry}` });
+      }
+    }
+    try {
+      await this.git(["-C", path, "checkout", "--", ...input.paths]);
+    } catch {
+      // no tracked file under these paths was modified
+    }
+    try {
+      await this.git(["-C", path, "clean", "-fd", "--", ...input.paths]);
+    } catch {
+      // no untracked file under these paths
+    }
+  }
+
   async currentHead(worktreePath: string): Promise<string> {
     return this.gitOutput(["-C", resolve(worktreePath), "rev-parse", "HEAD"]);
   }

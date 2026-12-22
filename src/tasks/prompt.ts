@@ -1,3 +1,5 @@
+import { resultSchemaContract } from "../contracts/role-schemas.js";
+
 export interface RolePromptInput {
   title: string;
   internal: { id: string; version: string; prompt: string };
@@ -8,6 +10,8 @@ export interface RolePromptInput {
   workItem?: { issueNumber: number | null; title: string; body: string; acceptanceCriteria: string[] };
   /** Factual context lines: workspace, SHAs, scratch directory, preview URL. */
   context?: string[];
+  /** Schema file of the role result, injected verbatim so the agent sees the exact contract. */
+  resultSchemaFile?: string;
 }
 
 export interface ComposedPrompt {
@@ -76,6 +80,9 @@ export function composeRolePrompt(input: RolePromptInput): ComposedPrompt {
   }
   sections.push("", "## Constraints", ...input.constraints.map((constraint) => `- ${constraint}`));
   sections.push("", "## Output contract", input.outputContract.trim());
+  if (input.resultSchemaFile) {
+    sections.push("", "## Result contract", ...resultSchemaContract(input.resultSchemaFile));
+  }
   sections.push("", ATTEMPT_ENVELOPE);
   return {
     prompt: `${sections.join("\n")}\n`,

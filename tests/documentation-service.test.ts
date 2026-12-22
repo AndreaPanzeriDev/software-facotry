@@ -104,7 +104,7 @@ describe("DocumentationService", () => {
     }
   });
 
-  it("rejects a role that writes outside the documentation paths", async () => {
+  it("rejects a role that writes outside the documentation paths and leaves a clean worktree", async () => {
     const harness = await createDocumentationHarness();
     try {
       const user: DocRoleBehaviour = async (task) => {
@@ -114,6 +114,7 @@ describe("DocumentationService", () => {
       };
       await expect(execute(harness, user, technicalBehaviour())).rejects.toMatchObject({ code: "docs_unexpected_path" });
       expect(harness.database.workflow.getRun(harness.runId).state).toBe("documentation");
+      expect(await harness.git.changedPaths(harness.worktreePath)).toEqual([]);
     } finally {
       await cleanup(harness);
     }
@@ -159,8 +160,56 @@ describe("DocumentationService", () => {
     try {
       await writeFile(resolve(harness.worktreePath, "leftover.txt"), "x\n");
       await expect(execute(harness, userBehaviour(), technicalBehaviour())).rejects.toMatchObject({ code: "docs_uncommitted_changes" });
+      // A worktree that was already dirty belongs to someone else: the Core never cleans it.
+      expect(await harness.git.changedPaths(harness.worktreePath)).toEqual(["leftover.txt"]);
       harness.database.workflow.pause(harness.runId, "test");
       await expect(execute(harness, userBehaviour(), technicalBehaviour())).rejects.toMatchObject({ code: "invalid_documentation_state" });
+    } finally {
+      await cleanup(harness);
+    }
+  });
+
+  it("gives the technical role the exact contract of the feature map", async () => {
+    const harness = await createDocumentationHarness();
+    try {
+      let prompt = "";
+      const technical: DocRoleBehaviour = async (task) => {
+        prompt = task.prompt ?? "";
+        return technicalBehaviour()(task);
+      };
+      await execute(harness, userBehaviour(), technical);
+      expect(prompt).toContain(`The file ${PATHS.featureMap} must be one JSON object with this exact shape`);
+      expect(prompt).toContain('"version": 1');
+      expect(prompt).toContain("never `schema_version`");
+      expect(prompt).toContain('"user_doc"');
+    } finally {
+      await cleanup(harness);
+    }
+  });
+
+  it("reports an invalid feature map with its validation errors and stays retryable", async () => {
+    const harness = await createDocumentationHarness();
+    try {
+      const invalid: DocRoleBehaviour = async (task) => {
+        await mkdir(resolve(task.workspace_path, ".factory"), { recursive: true });
+        await writeFile(resolve(task.workspace_path, PATHS.featureMap), JSON.stringify({
+          schema_version: 1,
+          features: [{ feature_id: FEATURE, user_documents: [], technical_documents: [] }],
+        }));
+        return technicalBehaviour(FEATURE, false)(task);
+      };
+      const failure = execute(harness, userBehaviour(), invalid);
+      await expect(failure).rejects.toMatchObject({
+        code: "docs_feature_map_invalid",
+        details: { schema: "feature-map.schema.json" },
+      });
+      // The failed round is discarded, so the next attempt starts from a clean worktree.
+      expect(await harness.git.changedPaths(harness.worktreePath)).toEqual([]);
+      expect(harness.database.workflow.getRun(harness.runId).state).toBe("documentation");
+
+      const retry = await execute(harness, userBehaviour(), technicalBehaviour());
+      expect(retry.status).toBe("approved");
+      expect(harness.database.workflow.getRun(harness.runId).state).toBe("local_approval");
     } finally {
       await cleanup(harness);
     }

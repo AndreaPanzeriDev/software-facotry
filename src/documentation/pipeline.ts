@@ -24,6 +24,24 @@ export interface DocumentationPaths {
   featureMap: string;
 }
 
+const ROLE_RESULT_SCHEMAS = {
+  docs_user: "user-doc-result.schema.json",
+  docs_technical: "technical-doc-result.schema.json",
+  docs_review: "docs-review-result.schema.json",
+} as const;
+
+/**
+ * The exact shape of `feature-map.schema.json`. A role that is only told to "update the
+ * feature map" invents a plausible shape and the Core rejects it, so the contract travels
+ * with the prompt.
+ */
+export function FEATURE_MAP_CONTRACT(path: string): string[] {  return [
+    `The file ${path} must be one JSON object with this exact shape, and no other field:`,
+    '{ "version": 1, "features": [{ "id": "orders-export", "title": "Orders export", "user_doc": "docs/user/orders-export.md", "technical_doc": "docs/technical/orders-export.md", "status": "documented" }] }',
+    "Rules: the top-level key is `version` (the number 1), never `schema_version`; every entry needs `id`, `title`, `user_doc` and `technical_doc`; `status` is optional and is either \"documented\" or \"partial\"; `id` is lowercase with digits and dashes; `user_doc` and `technical_doc` are the repository paths of the two documents; components, apis, data, tests and sources do not belong in this file — they stay in your `result.mappings`.",
+  ];
+}
+
 export interface DocumentationContext {
   runId: string;
   baseSha: string;
@@ -75,6 +93,11 @@ export interface DocumentationPipelineOptions {
   validator?: SchemaValidator;
   onScreenshot?: (record: ScreenshotRecord) => void;
   commit(paths: string[]): Promise<string>;
+  /**
+   * Removes what a failed round wrote, so the next attempt starts from a clean worktree
+   * instead of being stranded. Never called when the worktree was already dirty.
+   */
+  discard?: () => Promise<void>;
 }
 
 function under(root: string, file: string): boolean {
@@ -97,6 +120,24 @@ export class DocumentationPipeline {
   }
 
   async execute(context: DocumentationContext): Promise<DocumentationResult> {
+    try {
+      return await this.executeRounds(context);
+    } catch (error) {
+      // A round that fails must not strand the run: what the roles wrote is discarded so the
+      // next attempt starts clean. A worktree that was already dirty is never touched.
+      const preExistingDirt = error instanceof FactoryError && error.code === "docs_uncommitted_changes";
+      if (!preExistingDirt && this.options.discard) {
+        try {
+          await this.options.discard();
+        } catch {
+          // the original failure is the one that matters
+        }
+      }
+      throw error;
+    }
+  }
+
+  private async executeRounds(context: DocumentationContext): Promise<DocumentationResult> {
     const maxRounds = this.options.maxRounds ?? 2;
     let head = context.headSha;
     const screenshots: ScreenshotRecord[] = [];
@@ -170,6 +211,7 @@ export class DocumentationPipeline {
           "Cite file:line for every component, endpoint, data store and test you name.",
         ],
         inputs: { user_documents: userResult.documents, observed: userResult.observed },
+        extraContract: FEATURE_MAP_CONTRACT(this.paths.featureMap),
       });
       const technicalResult = technical.result as unknown as TechnicalDocResult;
       const allowed = [this.paths.user, this.paths.assets, this.paths.technical, this.paths.featureMap];
@@ -268,7 +310,12 @@ export class DocumentationPipeline {
     try {
       return this.validator.validate<FeatureMap>("feature-map.schema.json", parsed).features;
     } catch (error) {
-      throw new FactoryError({ code: "docs_feature_map_invalid", message: "The feature map does not satisfy its schema", cause: error });
+      throw new FactoryError({
+        code: "docs_feature_map_invalid",
+        message: "The feature map does not satisfy its schema",
+        ...(error instanceof FactoryError && error.details ? { details: error.details } : {}),
+        cause: error,
+      });
     }
   }
 
@@ -281,6 +328,8 @@ export class DocumentationPipeline {
       contextPolicy: TaskEnvelope["context_policy"];
       constraints: string[];
       inputs?: Record<string, unknown>;
+      /** Extra output rules for the role, such as the exact shape of a file it must write. */
+      extraContract?: string[];
     },
   ): Promise<AttemptResult> {
     const attemptId = `attempt-${role}-${randomUUID()}`;
@@ -297,6 +346,7 @@ export class DocumentationPipeline {
         `Preview URL: ${context.previewUrl}`,
         `User documents: ${this.paths.user}/ · Technical documents: ${this.paths.technical}/ · Assets: ${this.paths.assets}/ · Feature map: ${this.paths.featureMap}`,
         `result must follow the ${role} contract.`,
+        ...(input.extraContract ?? []),
       ].join("\n"),
       workItem: {
         issueNumber: context.workItem.github_issue_number,
@@ -309,6 +359,7 @@ export class DocumentationPipeline {
         `Documented HEAD: ${head}`,
         `Preview URL: ${context.previewUrl}`,
       ],
+      resultSchemaFile: ROLE_RESULT_SCHEMAS[role],
     });
     const task: TaskEnvelope = {
       schema_version: 1,

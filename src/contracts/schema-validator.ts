@@ -1,6 +1,8 @@
 import { readFile, readdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Ajv, type ValidateFunction } from "ajv";
 import { FactoryError } from "../errors/factory-error.js";
 
@@ -8,17 +10,29 @@ const require = createRequire(import.meta.url);
 const addFormats = require("ajv-formats") as (ajv: Ajv) => void;
 const SCHEMA_URL_PREFIX = "https://factory.local/schemas/";
 
+/** The bundle ships with the package, so a command run from another project still finds its contracts. */
+const PACKAGE_SCHEMAS = resolve(dirname(fileURLToPath(import.meta.url)), "../../schemas");
+
 export class SchemaValidator {
   private constructor(private readonly ajv: Ajv) {}
 
-  static async create(schemasDirectory = resolve(process.cwd(), "schemas")): Promise<SchemaValidator> {
+  static async create(schemasDirectory?: string): Promise<SchemaValidator> {
+    const directory = schemasDirectory
+      ?? (existsSync(PACKAGE_SCHEMAS) ? PACKAGE_SCHEMAS : resolve(process.cwd(), "schemas"));
     const ajv = new Ajv({ allErrors: true, strict: true, allowUnionTypes: true });
     addFormats(ajv);
-    const files = (await readdir(schemasDirectory))
-      .filter((file) => file.endsWith(".schema.json"))
-      .sort();
+    let files: string[];
+    try {
+      files = (await readdir(directory)).filter((file) => file.endsWith(".schema.json")).sort();
+    } catch (error) {
+      throw new FactoryError({
+        code: "schemas_not_found",
+        message: `Unable to read the contract schemas from ${directory}`,
+        cause: error,
+      });
+    }
     for (const file of files) {
-      const source = await readFile(resolve(schemasDirectory, file), "utf8");
+      const source = await readFile(resolve(directory, file), "utf8");
       const schema = JSON.parse(source) as Record<string, unknown>;
       ajv.addSchema(schema, `${SCHEMA_URL_PREFIX}${file}`);
     }

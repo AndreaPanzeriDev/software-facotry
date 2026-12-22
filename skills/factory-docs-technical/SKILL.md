@@ -1,6 +1,6 @@
 ---
 name: factory-docs-technical
-version: 1.0.0
+version: 1.1.0
 description: Write the technical documentation of a change, linked feature by feature to the user manual, from the code, the tests and the configuration. It never rewrites the user manual.
 ---
 
@@ -30,6 +30,33 @@ navigated together.
 2. Write the technical document for the feature with `file:line` references.
 3. Update the feature map so every feature links its user document and its technical document.
 4. Record every place where the observed behaviour and the code disagree as a discrepancy.
+
+## Feature map
+
+The feature map links every feature to its two documents. Its shape is validated by the
+Core and nothing else is accepted:
+
+```json
+{
+  "version": 1,
+  "features": [
+    {
+      "id": "orders-export",
+      "title": "Orders export",
+      "user_doc": "docs/user/orders-export.md",
+      "technical_doc": "docs/technical/orders-export.md",
+      "status": "documented"
+    }
+  ]
+}
+```
+
+- the top-level key is `version` with the number 1 — never `schema_version`;
+- every entry needs `id`, `title`, `user_doc` and `technical_doc`; `status` is optional
+  (`documented` or `partial`);
+- `id` is lowercase, with digits and dashes; the two document fields are repository paths;
+- components, endpoints, data, tests and sources do **not** belong in this file: they stay
+  in your `result.mappings`.
 
 ## Output
 

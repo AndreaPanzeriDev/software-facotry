@@ -97,6 +97,10 @@ export class DocumentationService {
           metadata: { feature_id: record.featureId, description: record.description, bytes: record.bytes },
         });
       },
+      discard: async () => {
+        const dirty = await this.git.changedPaths(worktreePath);
+        if (dirty.length > 0) await this.git.discardChanges({ worktreePath, paths: dirty });
+      },
     });
 
     const result = await pipeline.execute({

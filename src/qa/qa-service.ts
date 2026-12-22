@@ -140,6 +140,7 @@ export class QaService {
           `Base SHA: ${run.baseSha}`,
           `Scratch directory for temporary files: ${scratchPath}`,
         ],
+        resultSchemaFile: "qa-result.schema.json",
       }),
       inputs: { scratch_path: scratchPath, base_sha: run.baseSha, head_sha: headSha },
     });
@@ -201,6 +202,7 @@ export class QaService {
           `Base SHA: ${run.baseSha}`,
           `Review only the diff between the base SHA and the reviewed HEAD, for example: git diff ${run.baseSha}..${headSha}`,
         ],
+        resultSchemaFile: "security-result.schema.json",
       }),
       inputs: { base_sha: run.baseSha, head_sha: headSha },
     });

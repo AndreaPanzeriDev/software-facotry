@@ -331,13 +331,17 @@ A failure is reported with its code **and** the validation errors behind it (`fa
 
 ## Role prompts (M5)
 
-Every composed role prompt carries three things the agent cannot guess:
+Every composed role prompt carries what the agent cannot guess:
 
 1. **the work item** — issue number, title, description and numbered acceptance criteria;
 2. **factual context** — workspace, base and reviewed HEAD, scratch directory, preview URL, documentation paths;
-3. **the attempt envelope** — the exact top-level fields, the allowed `status`, and the rule that `checks` and `findings` stay empty because the Core derives them from `result`. An `artifacts` entry is accepted only with the full evidence shape.
+3. **the attempt envelope** — the exact top-level fields, the allowed `status`, and the rule that `checks` and `findings` stay empty because the Core derives them from `result`. An `artifacts` entry is accepted only with the full evidence shape;
+4. **the result contract** — the JSON Schema of the role's `result`, injected verbatim from `schemas/`, so enum values and required fields are never guessed;
+5. **the file contracts a role writes** — for instance the exact shape of the feature map.
 
-This was found by the first live conformance: an agent that was given the contract but not the work item answered `needs_input`, and its envelope failed validation on an invented `checks` entry. Both are now impossible to hit silently — the first is fixed by the prompt, the second stays visible as `contract_validation_failed` with the offending fields.
+Each of these was found by a live run, not by a review: the first live conformance showed an agent answering `needs_input` because it had no work item; the first live `factory work` showed a technical role inventing the feature-map shape and a documentation reviewer using a `class` outside its enum. An agent told only to "follow the role contract" invents field names, and the Core rejects a result that is otherwise correct.
+
+A failed documentation round is discarded, so the next attempt starts from a clean worktree instead of leaving the run stranded; a worktree that was already dirty before the lane started is never touched.
 
 The hardening suite covers what a long-running factory has to survive: resume after a restart without duplicated attempts or a changed run contract, pause and resume, evidence invalidation after a HEAD change, remote operations with an unknown outcome that are never retried, and a production pull request that is never merged automatically.
 

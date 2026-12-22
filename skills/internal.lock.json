@@ -23,9 +23,9 @@
   {
     "id": "factory-docs-technical",
     "path": "skills/factory-docs-technical/SKILL.md",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "role": "docs_technical",
-    "sha256": "160ae973594c3076bc0377a7dbe4e027452a8d15de1a8e6b1053c3b4745d64ac"
+    "sha256": "259a083a4ac541f6a941b20462709d994e8bd09773a5161cf9e7d8bbfee1c804"
   },
   {
     "id": "factory-docs-user",

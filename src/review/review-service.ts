@@ -132,6 +132,7 @@ export class ReviewService {
         `Base SHA: ${run.baseSha}`,
         `Scratch directory for temporary files: ${scratchPath}`,
       ],
+      resultSchemaFile: "review-result.schema.json",
     });
 
     const task: TaskEnvelope = {

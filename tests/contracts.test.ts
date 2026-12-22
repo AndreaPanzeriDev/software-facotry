@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SchemaValidator } from "../src/contracts/schema-validator.js";
 import { validAttemptResult, validEvidence, validTaskEnvelope, testHeadSha, testContentHash } from "./helpers/contracts.js";
@@ -42,5 +45,23 @@ describe("operational contracts", () => {
     const validator = await SchemaValidator.create();
     expect(() => validator.validate("evidence-ref.schema.json", { ...validEvidence, head_sha: "not-a-sha" }))
       .toThrowError(expect.objectContaining({ code: "contract_validation_failed" }));
+  });
+
+  it("loads the bundled schemas when the command runs from another project", async () => {
+    const previous = process.cwd();
+    const temporary = await mkdtemp(join(tmpdir(), "factory-schemas-"));
+    process.chdir(temporary);
+    try {
+      const validator = await SchemaValidator.create();
+      expect(validator.validate("attempt-result.schema.json", validAttemptResult)).toEqual(validAttemptResult);
+    } finally {
+      process.chdir(previous);
+      await rm(temporary, { recursive: true, force: true });
+    }
+  });
+
+  it("reports a missing schema directory instead of an unreadable directory", async () => {
+    await expect(SchemaValidator.create(join(tmpdir(), "factory-schemas-that-do-not-exist")))
+      .rejects.toMatchObject({ code: "schemas_not_found" });
   });
 });

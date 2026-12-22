@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { attemptPrompt } from "../src/agents/prompt.js";
 import { composeBuildPrompt } from "../src/build/skill-composition.js";
 import { ATTEMPT_ENVELOPE, composeRolePrompt } from "../src/tasks/index.js";
+import { taskFor } from "./helpers/agents.js";
 
 const internal = { id: "factory-build", version: "1.0.0", prompt: "Implement the work item." };
 const workItem = {
@@ -70,5 +72,29 @@ describe("composeRolePrompt", () => {
     expect(composed.prompt).toContain("Issue #42 — Add CSV export");
     expect(composed.prompt).toContain("- Workspace: /tmp/run-1");
     expect(composed.skills).toEqual([]);
+  });
+
+  it("injects the exact result schema of the role, enum values included", () => {
+    const composed = composeRolePrompt({
+      title: "Factory docs review task",
+      internal: { ...internal, id: "factory-docs-review" },
+      vendored: [],
+      constraints: [],
+      outputContract: "result must follow the docs_review contract.",
+      resultSchemaFile: "docs-review-result.schema.json",
+    });
+    expect(composed.prompt).toContain("## Result contract");
+    expect(composed.prompt).toContain("no field outside the schema");
+    expect(composed.prompt).toContain('"Verification miss"');
+    expect(composed.prompt).toContain('"changes_requested"');
+  });
+
+  it("gives the fallback prompt the result schema of the roles it serves", () => {
+    const intake = attemptPrompt(taskFor("intake", { role: "intake" }));
+    expect(intake).toContain('"title":"IntakeResult"');
+    expect(intake).toContain("Your `result` object must satisfy this JSON Schema exactly");
+
+    const build = attemptPrompt(taskFor("build"));
+    expect(build).not.toContain("must satisfy this JSON Schema exactly");
   });
 });
