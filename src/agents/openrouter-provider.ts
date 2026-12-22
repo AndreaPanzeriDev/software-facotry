@@ -46,7 +46,7 @@ export class OpenRouterProvider implements AgentProvider {
   constructor(private readonly options: OpenRouterProviderOptions) {}
 
   manifest(): AdapterManifest {
-    return { id: "openrouter", version: "1.0.0", capabilities: { github_write: false, tools: "core" } };
+    return { id: "openrouter", version: "1.0.0", capabilities: { github_write: false, tools: "core", tool_enforcement: "core" } };
   }
 
   async discoverModels(): Promise<ModelDescriptor[]> {

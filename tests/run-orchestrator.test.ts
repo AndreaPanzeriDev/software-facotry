@@ -8,6 +8,7 @@ import { BuildService } from "../src/build/index.js";
 import { HumanGateService, PreviewService, createEnvironment } from "../src/environments/index.js";
 import { ReleaseService, RepositoryDocumentationGate, VerificationRunner } from "../src/gates/index.js";
 import { GitRepository } from "../src/git/git-repository.js";
+import { FactoryError } from "../src/errors/factory-error.js";
 import { RunOrchestrator } from "../src/orchestrator/index.js";
 import { WorkRepository } from "../src/persistence/work.js";
 import { QaService } from "../src/qa/index.js";
@@ -36,6 +37,10 @@ const buildResult = {
 interface HarnessOptions {
   documentation?: boolean;
   qaFails?: boolean;
+  buildFailures?: number;
+  buildFailureRetryable?: boolean;
+  maxAttemptsPerRole?: number;
+  retryDelayMs?: number;
 }
 
 async function createHarness(options: HarnessOptions = {}) {
@@ -94,8 +99,18 @@ async function createHarness(options: HarnessOptions = {}) {
   const github = new StubGitHubProvider();
   const release = new ReleaseService(database.repository, database.workflow, git, github, documentation, new VerificationRunner(resolve(gitWorkspace.root, "artifacts")));
 
+  let buildAttempts = 0;
   const provider = new RoleProvider({
     build: async (task) => {
+      buildAttempts += 1;
+      if (buildAttempts <= (options.buildFailures ?? 0)) {
+        throw new FactoryError({
+          code: "provider_rate_limited",
+          message: "Provider quota exhausted for this attempt",
+          retryable: options.buildFailureRetryable ?? true,
+          details: { retryAfterMs: 0 },
+        });
+      }
       await writeFile(resolve(task.workspace_path, "export.ts"), "export const csv = true;\n");
       return attempt(task, { result: buildResult });
     },
@@ -132,9 +147,11 @@ async function createHarness(options: HarnessOptions = {}) {
       testIntegration: { mode: "direct_merge", autoMerge: true },
       verificationCommands: [{ id: "noop", command: "exit 0", timeout_seconds: 10 }],
       documentation,
+      ...(options.maxAttemptsPerRole ? { maxAttemptsPerRole: options.maxAttemptsPerRole } : {}),
+      ...(options.retryDelayMs === undefined ? {} : { retryDelayMs: options.retryDelayMs }),
     },
   );
-  return { database, gitWorkspace, git, work, github, release, orchestrator, launcher, runId: started.run.id };
+  return { database, gitWorkspace, git, work, github, release, orchestrator, launcher, runId: started.run.id, buildAttempts: () => buildAttempts };
 }
 
 async function cleanup(harness: { database: DatabaseHarness; gitWorkspace: TestWorkspace }) {
@@ -205,6 +222,37 @@ describe("RunOrchestrator", () => {
       expect(harness.database.workflow.getRun(harness.runId).headSha).not.toBeNull();
     } finally {
       await cleanup(harness);
+    }
+  });
+
+  it("retries a retryable provider failure within maxAttemptsPerRole", async () => {
+    const harness = await createHarness({ buildFailures: 1, maxAttemptsPerRole: 2, retryDelayMs: 0 });
+    try {
+      const result = await harness.orchestrator.advance(harness.runId);
+      expect(result).toMatchObject({ state: "local_approval", stop: "human_gate" });
+      expect(harness.buildAttempts()).toBe(2);
+    } finally {
+      await cleanup(harness);
+    }
+  });
+
+  it("stops after exhausting the retry budget and never retries a non-retryable failure", async () => {
+    const exhausted = await createHarness({ buildFailures: 5, maxAttemptsPerRole: 3, retryDelayMs: 0 });
+    try {
+      const result = await exhausted.orchestrator.advance(exhausted.runId);
+      expect(result).toMatchObject({ state: "building", stop: "failed", error: { code: "provider_rate_limited" } });
+      expect(exhausted.buildAttempts()).toBe(3);
+    } finally {
+      await cleanup(exhausted);
+    }
+
+    const permanent = await createHarness({ buildFailures: 1, buildFailureRetryable: false, maxAttemptsPerRole: 3, retryDelayMs: 0 });
+    try {
+      const result = await permanent.orchestrator.advance(permanent.runId);
+      expect(result).toMatchObject({ state: "building", stop: "failed" });
+      expect(permanent.buildAttempts()).toBe(1);
+    } finally {
+      await cleanup(permanent);
     }
   });
 });

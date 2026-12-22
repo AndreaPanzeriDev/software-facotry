@@ -2,7 +2,7 @@
 
 Personal, provider-independent software factory with a deterministic TypeScript core, versioned skills, GitHub-backed work items and mandatory human release gates.
 
-The current milestone is **M4 — platform extension**. It is intended for disposable test repositories, not for production use.
+The current milestone is **M5 — release, recovery and hardening**. It is intended for disposable test repositories, not for production use.
 
 ## Requirements
 
@@ -81,21 +81,34 @@ projects
 stats [--all]
 status [--all]
 start
+intake draft --request <text> [--title <title>] [--work-item <id>]
+intake approve --work-item <id> [--label <label...>] [--backlog-status <status>]
+plan draft --request <text> [--source-work-item <id>]
+plan approve --plan <id>
+plan publish --plan <id> [--backlog-status <status>]
+research --question <question> [--work-item <id>]
+ready --work-item <id> | --issue <number>
 work --issue <number> [--title <title>] [--body <body>] [--accept <criterion>...] [--authorize]
 work --run <run-id> [--confirm-preview] [--actor <actor-id>] [--max-steps <number>]
-run --issue <number> [--preview-ready]
+worker [--every <seconds>]
+remote-ops list [--run <run-id>]
+remote-ops reconcile [--run <run-id>] [--key <idempotencyKey>]
+remote-ops retry --key <idempotencyKey>
+run --issue <number> [--preview-ready]        # deprecated M1 stub, use work
 approve-local --run <run-id> [--actor <actor-id>]
 pause --run <run-id>
 resume --run <run-id>
 stop --run <run-id>
-docs bootstrap --model <model> [--url <preview-url>]
+prune [--run <run-id>]
+docs bootstrap [--url <preview-url>] [--max-rounds <number>]
+ui generate --theme <theme> [--title <title>] [--root <dir>]
 ui validate [--root <dir>]
 ui serve [--root <dir>] [--port <number>] [--read-only]
 sentry connect [--organization <slug>] [--project <slug>] [--token-env <name>]
 sentry issues [--limit <number>] [--query <sentry-query>]
 ```
 
-`start` initializes the local Core and migrations; there is no background scheduler. The `run` command uses deterministic stub skills and is intended only for disposable repositories; `work` is the command that drives a real run.
+`start` initializes the local Core and migrations; `worker` runs scheduling passes (`--every` repeats them) rather than a daemon. The `run` command is the deprecated M1 stub with deterministic stub skills; `work` is the command that drives a real run.
 
 The default personal state directory is `~/.factory` (`%APPDATA%/Factory` on Windows). Tests always override it with an isolated temporary directory.
 
@@ -104,11 +117,12 @@ The default personal state directory is `~/.factory` (`%APPDATA%/Factory` on Win
 `factory work` is the command that connects the pieces: it resolves the work item, builds the services from the project configuration, routes every role through the provider profiles and drives the run on the deterministic lanes.
 
 ```sh
-factory work --issue 42 --title "Add CSV export" --accept "The orders page offers a CSV download" --authorize
+factory work --issue 42 --authorize
+factory work --issue 42 --title "Add CSV export" --accept "The orders page offers a CSV download"   # explicit override, no GitHub read
 factory work --run run-42-…            # continue after a gate
 ```
 
-- `--issue` imports the issue when it is not known yet (acceptance criteria are required), then starts a run or resumes the active one. `--authorize` is the explicit human decision that makes the work item Ready; without it the preflight fails.
+- `--issue` without complete explicit flags reads the issue from GitHub: title, body and the `- [ ] ...` acceptance checklist are the source of truth. Explicit `--title`/`--body`/`--accept` override it for offline or unpublished work; without criteria it fails with `work_item_criteria_missing`. `--authorize` is the explicit human decision that makes the work item Ready; without it the preflight fails.
 - `--run` continues a specific run and tells you the next human action in `next`.
 - `--confirm-preview` is the human decision that the environment now serves the worktree; the Core records the evidence and moves on. It is also accepted at `local_approval` to reconfirm the preview for the current HEAD; a documentation-only commit carries an existing preview confirmation forward because it does not change what was previewed.
 - `approve-local` stays a separate human command: `work` never approves on your behalf.
@@ -116,7 +130,30 @@ factory work --run run-42-…            # continue after a gate
 - A pull request toward the test branch is created ready when `test_integration.auto_merge` is on, and a draft pull request is marked ready before an automatic merge, because GitHub refuses to merge a draft.
 - When the production pull request is merged by a human, `work` observes it — the pull request is confirmed merged, production is fetched and the merge commit must be reachable from it — and only then records the approval and closes the run. It never merges.
 - Providers come from the profiles in `.factory/local.json` and the role assignments in `.factory/project.json`; independence and capability gates are enforced, and a missing profile fails with `provider_profile_not_found`.
+- Retryable failures (for example `provider_rate_limited`) are retried within `execution.max_attempts_per_role` with a bounded backoff; a non-retryable failure fails immediately, and an exhausted budget reports the last failure.
+- The production documentation gate uses the approved review evidence recorded by the documentation lane at the run HEAD (`evidence-docs-review-<run>-<head>`), falling back to the file-presence gate only when no review evidence exists.
 - The output carries `routes` (role, profile, provider, model), `steps`, `next` and, on failure, `failure` with its code and details. The exit code is `1` when the run stops as `failed` and `0` for human gates and waiting states, so a script can tell a failure from a pause.
+
+## Remote-operation recovery
+
+Every mutation on GitHub is recorded in `remote_operations` and is never retried silently. `factory remote-ops` gives the operator the missing recovery path:
+
+- `list [--run <id>]` shows each operation with its state, remote reference and last error;
+- `reconcile [--run <id>] [--key <key>]` searches GitHub for the hidden `factory-op:<key>` marker of each `in_flight`, `unknown` or `failed` operation, confirms it with its remote reference when found, and leaves it `unknown` when not found (never `confirmed` by guess);
+- `retry --key <key>` discards a known-`failed` operation so the next `work` run can plan and execute it again. `unknown` and `in_flight` operations must be reconciled first; confirmed operations are refused.
+
+## Pre-run roles and scheduling
+
+The pre-run roles are available as commands, each routing its role like `work`:
+
+- `factory intake draft` turns a request into a reviewable draft work item; `factory intake approve` creates the GitHub issue only after explicit approval and puts it in the holding column;
+- `factory plan draft` stores a draft plan and its vertical tickets; `factory plan approve` and `factory plan publish` publish them in dependency order into the holding column, never authorizing Ready;
+- `factory research` answers a documentation question and requires every cited source to be recorded;
+- `factory ready` (or `work --authorize`) is the explicit human authorization that makes a work item Ready.
+
+`factory worker` is one scheduling pass: it takes authorized Ready work items with no active run, up to `execution.max_concurrent_runs`, drives each through the deterministic lanes until the next human gate or failure, and **mirrors the outcome as an idempotent comment on the GitHub issue**. `--every <seconds>` repeats passes with a pause.
+
+`factory prune [--run <id>]` removes feature worktrees and role scratch directories of terminal runs (`done`, `cancelled`, `failed`); active runs and non-terminal worktrees are refused and never touched.
 
 ## Vendored skills
 
@@ -237,7 +274,7 @@ Reconciliation never trusts the GitHub search index alone, because it is eventua
 
 `RunOrchestrator` drives one run from `building` to the next human gate: build → QA → review → preview → documentation → local approval, then, after the human approval, test integration → test verification → production pull request → awaiting the human merge. It stops at every human gate, waiting state, bounce or failure and never approves or merges production on its own. A preview is auto-confirmed only when the run started the instance itself; a reused environment waits for the user.
 
-The documentation gate used by the orchestrator and by the production pull request is `RepositoryDocumentationGate`: it fails closed unless both manuals exist at the run HEAD. When the orchestrator is given a `documentationService` and documentation providers, the documentation roles below run instead; the gate stays as the fallback.
+The documentation gate for the production pull request is `DocumentationReviewGate`: it requires the approved review evidence that the documentation lane records at the run HEAD and only falls back to `RepositoryDocumentationGate` (file presence) when no review evidence exists, for example in a project without the documentation roles.
 
 ## Documentation lane (M3)
 
@@ -255,7 +292,7 @@ The Core enforces the rules:
 - required features are computed from the feature map plus what the user role observed, and a feature without both documents blocks approval;
 - the Core commits and pushes the documentation, records the new HEAD without bouncing the run, and advances to local approval only on an approved review.
 
-`factory docs bootstrap --model <model> [--url <preview-url>]` creates or aligns the documentation of a project on a dedicated branch and opens a draft pull request to the production branch; it never merges.
+`factory docs bootstrap [--url <preview-url>]` creates or aligns the documentation of a project on a dedicated branch and opens a draft pull request to the production branch; it never merges. Its three documentation roles are routed through the configured provider profiles like every other role (no separate `--model` flag).
 
 ## Setup (M3)
 
@@ -283,10 +320,13 @@ The Core never talks to a model directly: it routes every role to a **profile**,
 ```
 
 - four adapters: `opencode`, `claude_code` (`claude -p --output-format json`), `codex` (`codex exec --json`) and `openrouter` (HTTP chat completions);
+- tool enforcement differs by adapter and is reported in each manifest's `capabilities.tool_enforcement`: `core` means the Core executes every tool under the task policy (HTTP adapter); `allowlist` means the CLI is restricted to the tools the task allows (Claude Code `--allowedTools`); `sandbox` is the CLI sandbox level (Codex); `prompt` means the CLI keeps its own tools and only outputs and writes are verified by the Core (OpenCode);
 - `independent_from` is enforced by the Core: a role that declares independence from another role is refused when both would run on the same adapter (`provider_independence_violation`);
-- capability gates stay in force, so a role that needs a browser never lands on an adapter without one (`provider_capability_missing`);
+- capability gates stay in force, so a role that needs a browser never lands on an adapter without one (`provider_capability_missing`). An OpenCode profile can declare honest overrides under `options.capabilities` (boolean flags such as `browser`, `webSearch`, `webFetch`) and a restricted custom agent with `options.agent`;
 - credentials are referenced, never stored: a profile points at a credential entry of `.factory/local.json`, and only environment credentials are read today (keychain references fail with `credential_unsupported`);
 - `factory providers` prints the routing of all fifteen roles; `factory providers --check` adds a health check per role.
+
+**Trust boundary:** with a CLI adapter (`opencode`, `codex`, `claude_code`) the local agent binary can still read files or run commands its own configuration permits; the Core enforces transitions, workspace writes, paths and contracts, but for OpenCode in particular the `docs_user` black-box rule and `allowed_tools` are contractual, not technically prevented. Use the HTTP adapter or a restricted custom agent profile when hard tool isolation is required.
 
 The HTTP adapter is provider-independent by construction: the model never touches the machine. The Core offers it only the tools the task allows (`list_files`, `read_file`, `write_file`, `run_shell`), executes them itself inside the workspace and refuses a path outside the workspace or the allowed paths, any access to `.git`, and any command that would commit, push, merge or open a pull request.
 
@@ -306,6 +346,7 @@ Every project is registered with its own configuration hash, and runs, attempts,
 
 The UI is optional and per-user. `/factory-ui` (internal skill `skills/factory-ui/`) generates a static dashboard under `.factory/ui`, which is git-ignored and never part of the project:
 
+- `factory ui generate --theme <theme>` runs the routed `ui` role with the internal skill, validates the result against the guard and reports the files and endpoints used;
 - `factory ui validate` refuses a dashboard that references the network, uses inline handlers or `eval`, ships an unsupported file type, exceeds the size limit or calls an endpoint outside the Core API;
 - `factory ui serve` serves the Core API and the validated dashboard on loopback, with the run actions unless `--read-only` is passed;
 - the theme is presentation only: it changes no data, no endpoint and no state.

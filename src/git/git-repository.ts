@@ -108,9 +108,19 @@ export class GitRepository {
     }
   }
 
-  async removeWorktree(worktreePath: string): Promise<void> {
+  async removeWorktree(worktreePath: string, options: { force?: boolean } = {}): Promise<void> {
     const path = this.assertWorktreePath(worktreePath);
-    await this.git(["worktree", "remove", path]);
+    await this.git(["worktree", "remove", ...(options.force ? ["--force"] : []), path]);
+  }
+
+  /** Path of a sibling scratch directory used by a run's roles (for example `<runId>-qa`). */
+  scratchPathFor(runId: string, suffix: string): string {
+    return resolve(this.worktreeRoot, `${runId}${suffix}`);
+  }
+
+  /** Cleans worktree metadata left behind by deleted directories. */
+  async pruneWorktrees(): Promise<void> {
+    await this.git(["worktree", "prune"]);
   }
 
   async inspectDiff(worktreePath: string, baseBranch = "master"): Promise<DiffSummary> {

@@ -23,6 +23,7 @@ class EvalLauncher implements ProcessLauncher {
 interface Fixture {
   context: CliContext;
   dependencies: WorkDependencies;
+  github: StubGitHubProvider;
   release(): Promise<void>;
 }
 
@@ -75,10 +76,12 @@ async function prepared(): Promise<Fixture> {
     docs_technical: technicalBehaviour(),
     docs_review: approvedReview,
   });
+  const github = new StubGitHubProvider();
 
   return {
     context,
-    dependencies: { providerFactory: () => provider, github: new StubGitHubProvider(), environment },
+    github,
+    dependencies: { providerFactory: () => provider, github, environment },
     release: async () => {
       context.database.close();
       await context.release();
@@ -121,6 +124,34 @@ describe("factory work", () => {
       expect(approved.state).toBe("test_integration");
       expect(fixture.context.database.prepare("SELECT kind, actor_id FROM approvals WHERE run_id = ?").get(result.runId))
         .toMatchObject({ kind: "local", actor_id: "user-1" });
+    } finally {
+      await fixture.release();
+    }
+  });
+
+  it("imports a published issue from GitHub, acceptance checklist included", async () => {
+    const fixture = await prepared();
+    try {
+      const issue = await fixture.github.createIssue({
+        title: "Create answer.txt",
+        body: [
+          "The project must contain a file named answer.txt with the text 42.",
+          "",
+          "## Acceptance criteria",
+          "",
+          "- [ ] The file answer.txt contains the text 42",
+        ].join("\n"),
+        labels: [],
+      }, { run_id: "seed", idempotency_key: "seed:create-issue", request_hash: "a".repeat(64) });
+
+      const result = await executeWork(fixture.context, { issue: issue.number, authorize: true }, fixture.dependencies);
+      expect(result).toMatchObject({ state: "local_approval", stop: "human_gate" });
+      const stored = fixture.context.repository.getWorkItemByIssue("portal", issue.number) as Record<string, unknown>;
+      expect(stored.title).toBe("Create answer.txt");
+      expect(stored.body).toContain("The project must contain a file named answer.txt");
+      expect(JSON.parse(String(stored.acceptance_criteria_json))).toEqual([CRITERION]);
+      const prompt = fixture.context.database.prepare("SELECT input_json FROM attempts WHERE run_id = ? AND role = 'build'").get(result.runId) as { input_json: string };
+      expect(prompt.input_json).toContain(CRITERION);
     } finally {
       await fixture.release();
     }

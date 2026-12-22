@@ -4,6 +4,8 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { DocumentationService } from "../src/documentation/index.js";
+import { DocumentationReviewGate } from "../src/gates/documentation-review-gate.js";
+import { StubDocumentationVerifier } from "../src/gates/documentation.js";
 import type { TaskEnvelope } from "../src/contracts/generated/task-envelope.js";
 import { GitRepository } from "../src/git/git-repository.js";
 import { WorkRepository } from "../src/persistence/work.js";
@@ -99,6 +101,15 @@ describe("DocumentationService", () => {
       expect(subject).toContain("docs:");
       const { stdout: remote } = await git(harness.gitWorkspace.root, ["--git-dir", `${harness.gitWorkspace.root}/remote.git`, "rev-parse", "refs/heads/factory/run-docs"]);
       expect(remote.trim()).toBe(result.headSha);
+
+      const reviewEvidence = harness.database.repository.getEvidence(`evidence-docs-review-${harness.runId}-${result.headSha.slice(0, 12)}`);
+      expect(reviewEvidence).toMatchObject({ type: "report", headSha: result.headSha, metadata: { verdict: "approved" } });
+      const gate = new DocumentationReviewGate(
+        harness.database.repository,
+        new StubDocumentationVerifier({ user: false, technical: false, visualEvidence: "missing" }),
+      );
+      expect(await gate.assess(harness.runId, result.headSha)).toEqual({ user: true, technical: true, visualEvidence: "present" });
+      expect(await gate.assess(harness.runId, harness.headSha)).toEqual({ user: false, technical: false, visualEvidence: "missing" });
     } finally {
       await cleanup(harness);
     }

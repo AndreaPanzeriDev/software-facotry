@@ -27,6 +27,7 @@ const schemaNames = [
   "preview-docker-compose",
   "preview-kubernetes",
   "preview-storybook",
+  "ui-result",
 ];
 const root = process.cwd();
 const checkOnly = process.argv.includes("--check");

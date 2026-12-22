@@ -54,7 +54,7 @@ export class ClaudeCodeProvider implements AgentProvider {
   constructor(private readonly options: ClaudeCodeOptions) {}
 
   manifest(): AdapterManifest {
-    return { id: "claude_code", version: "1.0.0", capabilities: { github_write: false, tools: "cli" } };
+    return { id: "claude_code", version: "1.0.0", capabilities: { github_write: false, tools: "cli", tool_enforcement: "allowlist" } };
   }
 
   async discoverModels(): Promise<ModelDescriptor[]> {

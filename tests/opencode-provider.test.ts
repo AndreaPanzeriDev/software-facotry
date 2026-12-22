@@ -52,6 +52,24 @@ describe("OpenCodeProvider", () => {
     expect(await provider.healthCheck()).toMatchObject({ status: "unavailable" });
   });
 
+  it("allows honest capability overrides and a restricted agent option", async () => {
+    let args: string[] = [];
+    const provider = new OpenCodeProvider({
+      model: "deepseek-v4.1-flash",
+      agent: "factory-restricted",
+      capabilities: { browser: false, webSearch: false },
+      executor: async (received) => {
+        args = received;
+        return { stdout: streamFor(validAttemptResult as AttemptResult), stderr: "" };
+      },
+    });
+    const descriptor = (await provider.discoverModels())[0]!;
+    expect(descriptor.capabilities).toMatchObject({ browser: false, webSearch: false, webFetch: true });
+    expect(provider.manifest().capabilities).toMatchObject({ tool_enforcement: "prompt" });
+    await provider.execute(taskFor("build"), { signal: new AbortController().signal, onEvent: () => undefined });
+    expect(args.slice(args.indexOf("--agent"), args.indexOf("--agent") + 2)).toEqual(["--agent", "factory-restricted"]);
+  });
+
   it("turns a rate-limit answer into a coded, retryable failure", async () => {
     const stream = JSON.stringify({
       type: "error",

@@ -58,4 +58,34 @@ describe("remote operations", () => {
       await harness.cleanup();
     }
   });
+
+  it("lists operations by run and allows an explicit retry only for a failed one", async () => {
+    const harness = await createDatabaseHarness();
+    try {
+      const repository = harness.repository;
+      repository.createRemoteOperation({ id: "op-1", runId: "run-1", operationType: "create_pr", idempotencyKey: "run-1:create-pr", requestHash: "a".repeat(64) });
+      repository.startRemoteOperation("run-1:create-pr");
+      repository.setRemoteOperationState({ idempotencyKey: "run-1:create-pr", state: "failed", error: "HTTP 405" });
+      repository.createRemoteOperation({ id: "op-2", operationType: "push", idempotencyKey: "project:push", requestHash: "b".repeat(64) });
+      repository.startRemoteOperation("project:push");
+      repository.setRemoteOperationState({ idempotencyKey: "project:push", state: "confirmed", remoteReference: "abc" });
+
+      expect(repository.listRemoteOperations({ runId: "run-1" })).toEqual([
+        expect.objectContaining({ idempotencyKey: "run-1:create-pr", state: "failed", lastError: "HTTP 405" }),
+      ]);
+      expect(repository.listRemoteOperations()).toHaveLength(2);
+
+      expect(() => repository.deleteFailedRemoteOperation("project:push"))
+        .toThrowError(expect.objectContaining({ code: "remote_operation_retry_invalid" }));
+      expect(() => repository.deleteFailedRemoteOperation("missing"))
+        .toThrowError(expect.objectContaining({ code: "remote_operation_not_found" }));
+      repository.deleteFailedRemoteOperation("run-1:create-pr");
+      expect(repository.getRemoteOperationByKey("run-1:create-pr")).toBeNull();
+      // A fresh retry starts from planned again.
+      repository.createRemoteOperation({ id: "op-1b", runId: "run-1", operationType: "create_pr", idempotencyKey: "run-1:create-pr", requestHash: "a".repeat(64) });
+      expect(repository.getRemoteOperationByKey("run-1:create-pr")?.state).toBe("planned");
+    } finally {
+      await harness.cleanup();
+    }
+  });
 });

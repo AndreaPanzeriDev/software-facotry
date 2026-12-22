@@ -39,15 +39,28 @@ export class OpenCodeProvider implements AgentProvider {
       model?: string;
       cwd?: string;
       executor?: OpenCodeExecutor;
+      /** OpenCode agent name; a restricted custom agent is how a project narrows the CLI tools. */
+      agent?: string;
+      /** Honest capability overrides when the local setup lacks browser or web tools. */
+      capabilities?: Partial<ModelDescriptor["capabilities"]>;
     } = {},
   ) {}
 
   manifest(): AdapterManifest {
-    return { id: "opencode", version: "1.0.0", capabilities: { github_write: false } };
+    return {
+      id: "opencode",
+      version: "1.0.0",
+      // The CLI keeps its own tools; the Core can verify writes and outputs but not reads.
+      capabilities: { github_write: false, tool_enforcement: "prompt" },
+    };
   }
 
   async discoverModels(): Promise<ModelDescriptor[]> {
-    return [{ provider: "opencode-go", model: this.options.model ?? "kimi-k3.1-pro", capabilities }];
+    return [{
+      provider: "opencode-go",
+      model: this.options.model ?? "kimi-k3.1-pro",
+      capabilities: { ...capabilities, ...(this.options.capabilities ?? {}) },
+    }];
   }
 
   async healthCheck(): Promise<HealthResult> {
@@ -67,6 +80,7 @@ export class OpenCodeProvider implements AgentProvider {
       const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
       const args = [
         "run", "--format", "json", "--model", `opencode-go/${model}`,
+        ...(this.options.agent ? ["--agent", this.options.agent] : []),
         "--title", `Factory ${task.run_id}`, "--archived", task.prompt ?? attemptPrompt(task),
       ];
       let stdout = "";

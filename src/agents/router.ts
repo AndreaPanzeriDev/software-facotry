@@ -3,7 +3,7 @@ import type { RoleName } from "../contracts/generated/project-config.js";
 import type { Profile } from "../contracts/generated/local-config.js";
 import { ROUTABLE_ROLES } from "../config/defaults.js";
 import type { CredentialReference, ResolvedProjectConfig } from "../config/load.js";
-import type { AgentProvider } from "./provider.js";
+import type { AgentProvider, ModelDescriptor } from "./provider.js";
 import { ClaudeCodeProvider } from "./claude-code-provider.js";
 import { CodexProvider } from "./codex-provider.js";
 import { OpenCodeProvider } from "./opencode-provider.js";
@@ -67,6 +67,33 @@ function optionString(options: Record<string, unknown>, name: string): string | 
   return value;
 }
 
+const CAPABILITY_FLAGS = ["structuredOutput", "toolUse", "shell", "repositoryEditing", "browser", "streaming", "webSearch", "webFetch"] as const;
+
+function optionCapabilities(options: Record<string, unknown>, name: string): Partial<ModelDescriptor["capabilities"]> | undefined {
+  const value = options[name];
+  if (value === undefined) return undefined;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new FactoryError({ code: "provider_option_invalid", message: `Provider option ${name} must be an object`, details: { name } });
+  }
+  const output: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (key === "reasoning") {
+      if (!["low", "medium", "high"].includes(String(entry))) {
+        throw new FactoryError({ code: "provider_option_invalid", message: "reasoning capability must be low, medium or high", details: { key } });
+      }
+      output[key] = entry;
+    } else if ((CAPABILITY_FLAGS as readonly string[]).includes(key)) {
+      if (typeof entry !== "boolean") {
+        throw new FactoryError({ code: "provider_option_invalid", message: `Capability ${key} must be a boolean`, details: { key } });
+      }
+      output[key] = entry;
+    } else {
+      throw new FactoryError({ code: "provider_option_invalid", message: `Unknown capability option: ${key}`, details: { key } });
+    }
+  }
+  return output as Partial<ModelDescriptor["capabilities"]>;
+}
+
 function optionBoolean(options: Record<string, unknown>, name: string): boolean | undefined {
   const value = options[name];
   if (value === undefined) return undefined;
@@ -111,8 +138,15 @@ export function resolveCredential(
 export const defaultProviderFactory: ProviderFactory = (input) => {
   const { kind, model, options } = input;
   switch (kind) {
-    case "opencode":
-      return new OpenCodeProvider({ model });
+    case "opencode": {
+      const agent = optionString(options, "agent");
+      const capabilities = optionCapabilities(options, "capabilities");
+      return new OpenCodeProvider({
+        model,
+        ...(agent ? { agent } : {}),
+        ...(capabilities ? { capabilities } : {}),
+      });
+    }
     case "claude_code": {
       const mcpConfig = optionString(options, "mcp_config");
       const mcpTools = optionStrings(options, "mcp_tools");

@@ -58,6 +58,10 @@ export interface RunOrchestratorOptions {
   documentation: DocumentationVerifier;
   documentationService?: DocumentationLane;
   maxSteps?: number;
+  /** Total attempts allowed per lane when a failure is marked retryable (default 1 = no retry). */
+  maxAttemptsPerRole?: number;
+  /** Base delay between retries; defaults to a short exponential backoff capped at 5 seconds. */
+  retryDelayMs?: number;
 }
 
 /**
@@ -85,9 +89,12 @@ export class RunOrchestrator {
   async advance(runId: string): Promise<AdvanceResult> {
     const steps: string[] = [];
     const maxSteps = this.options.maxSteps ?? 20;
+    const maxAttempts = Math.max(1, this.options.maxAttemptsPerRole ?? 1);
+    const retries = new Map<RunState, number>();
     for (let step = 0; step < maxSteps; step += 1) {
       const run = this.repository.getRun(runId);
       const worktreePath = this.git.worktreePathFor(run.id);
+      const state = run.state;
       try {
         switch (run.state) {
           case "building":
@@ -215,7 +222,18 @@ export class RunOrchestrator {
           case "failed":
             return this.stop(runId, "failed", `run is ${run.state}`, steps);
         }
+        retries.delete(state);
       } catch (error) {
+        if (error instanceof FactoryError && error.retryable && maxAttempts > 1) {
+          const used = retries.get(state) ?? 0;
+          if (used + 1 < maxAttempts) {
+            const next = used + 1;
+            retries.set(state, next);
+            const delay = this.retryDelay(error, next);
+            if (delay > 0) await new Promise<void>((resolveDelay) => setTimeout(resolveDelay, delay));
+            continue;
+          }
+        }
         if (error instanceof FactoryError) {
           return this.stop(runId, "failed", `${error.code}: ${error.message}`, steps, {
             code: error.code,
@@ -243,6 +261,13 @@ export class RunOrchestrator {
   private requireHead(run: RunRecord): string {
     if (!run.headSha) throw new FactoryError({ code: "head_missing", message: "The run has no HEAD" });
     return run.headSha;
+  }
+
+  private retryDelay(error: FactoryError, retry: number): number {
+    const base = this.options.retryDelayMs ?? Math.min(250 * 2 ** (retry - 1), 5_000);
+    const hinted = error.details?.retryAfterMs;
+    if (typeof hinted === "number" && hinted > 0) return Math.min(hinted, base);
+    return base;
   }
 
   private stop(runId: string, stop: StopReason, detail: string | undefined, steps: string[], error?: AdvanceError): AdvanceResult {

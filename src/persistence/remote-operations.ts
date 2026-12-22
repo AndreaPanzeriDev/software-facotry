@@ -40,7 +40,33 @@ export class RemoteOperationRepository {
 
   getRemoteOperationByKey(key: string): RemoteOperationRecord | null {
     const row = this.database.prepare("SELECT * FROM remote_operations WHERE idempotency_key = ?").get(key) as Record<string, unknown> | undefined;
-    return row ? {
+    return row ? this.mapRecord(row) : null;
+  }
+
+  /** All remote operations, optionally of one run, oldest first. */
+  listRemoteOperations(filter: { runId?: string } = {}): RemoteOperationRecord[] {
+    const rows = filter.runId
+      ? this.database.prepare("SELECT * FROM remote_operations WHERE run_id = ? ORDER BY created_at, id").all(filter.runId)
+      : this.database.prepare("SELECT * FROM remote_operations ORDER BY created_at, id").all();
+    return (rows as Array<Record<string, unknown>>).map((row) => this.mapRecord(row));
+  }
+
+  /** Explicit operator retry: only a known-failed operation may be discarded and planned again. */
+  deleteFailedRemoteOperation(idempotencyKey: string): void {
+    const operation = this.getRemoteOperationByKey(idempotencyKey);
+    if (!operation) throw new FactoryError({ code: "remote_operation_not_found", message: `Remote operation not found: ${idempotencyKey}` });
+    if (operation.state !== "failed") {
+      throw new FactoryError({
+        code: "remote_operation_retry_invalid",
+        message: `Only a failed remote operation can be retried explicitly; ${idempotencyKey} is ${operation.state}`,
+        details: { state: operation.state },
+      });
+    }
+    this.database.prepare("DELETE FROM remote_operations WHERE idempotency_key = ? AND state = 'failed'").run(idempotencyKey);
+  }
+
+  private mapRecord(row: Record<string, unknown>): RemoteOperationRecord {
+    return {
       id: String(row.id),
       runId: row.run_id ? String(row.run_id) : null,
       operationType: String(row.operation_type),
@@ -49,7 +75,7 @@ export class RemoteOperationRepository {
       state: row.state as RemoteOperationRecord["state"],
       remoteReference: row.remote_reference ? String(row.remote_reference) : null,
       lastError: row.last_error ? String(row.last_error) : null,
-    } : null;
+    };
   }
 
   startRemoteOperation(idempotencyKey: string): void {

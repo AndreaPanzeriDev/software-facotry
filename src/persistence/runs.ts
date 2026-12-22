@@ -328,6 +328,32 @@ export class RunRepository extends RemoteOperationRepository {
     return this.database.prepare("SELECT 1 AS present FROM evidence WHERE id = ?").get(id) !== undefined;
   }
 
+  getEvidence(id: string): {
+    id: string;
+    runId: string;
+    type: string;
+    uri: string;
+    sha256: string;
+    headSha: string;
+    mediaType: string;
+    privacy: string;
+    metadata: unknown;
+  } | null {
+    const row = this.database.prepare("SELECT * FROM evidence WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      runId: String(row.run_id),
+      type: String(row.type),
+      uri: String(row.uri),
+      sha256: String(row.sha256),
+      headSha: String(row.head_sha),
+      mediaType: String(row.media_type),
+      privacy: String(row.privacy),
+      metadata: JSON.parse(String(row.metadata_json)) as unknown,
+    };
+  }
+
   recordFinding(input: {
     id: string;
     runId: string;

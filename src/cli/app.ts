@@ -8,15 +8,27 @@ import { inspectDocumentation, writeProjectConfiguration } from "../setup/index.
 import { ProjectService } from "../projects/index.js";
 import { StatsService } from "../stats/index.js";
 import { GhGitHubProvider } from "../adapters/github/index.js";
-import { OpenCodeProvider } from "../agents/opencode-provider.js";
 import { ProviderRouter, routingConfigFromProject } from "../agents/router.js";
 import { bootstrapDocumentation } from "../documentation/index.js";
 import { SentryClient, SentryIntakeService, connectSentry, discoverSentry } from "../integrations/sentry/index.js";
 import { WorkRepository } from "../persistence/work.js";
 import { validateDashboard } from "../ui/index.js";
+import { generateDashboard } from "../ui/index.js";
+import { GitRepository } from "../git/git-repository.js";
 import { startUiServer } from "../ui/serve.js";
 import { executeRun, approveLocal } from "./run-command.js";
 import { executeWork } from "./work-command.js";
+import { executeWorkerPass, type WorkerPassResult } from "./worker-command.js";
+import { executePrune } from "./prune-command.js";
+import {
+  executeIntakeApprove,
+  executeIntakeDraft,
+  executePlanApprove,
+  executePlanDraft,
+  executePlanPublish,
+  executeReady,
+  executeResearch,
+} from "./pre-run-commands.js";
 import { loadConfig, openCliContext, projectRoot, type CliContext, type CliRuntime } from "./runtime.js";
 
 export async function runCli(args: string[], runtime: CliRuntime): Promise<number> {
@@ -204,13 +216,11 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
   docs.command("bootstrap")
     .description("Create or align the project documentation on a branch and open a pull request")
     .option("--url <url>", "Preview URL the documentation roles observe")
-    .option("--model <model>", "Model used by the documentation roles (or FACTORY_MODEL)")
     .option("--max-rounds <number>", "Maximum documentation rounds", Number)
     .action(async (options) => {
       await withContext(runtime, async (context) => {
-        const model = options.model ?? runtime.env.FACTORY_MODEL;
-        if (!model) throw new FactoryError({ code: "model_required", message: "docs bootstrap needs --model or FACTORY_MODEL" });
-        const { config } = await loadConfig(runtime);
+        const loaded = await loadConfig(runtime);
+        const config = loaded.config;
         if (!context.repository.getProject(config.project.id)) {
           context.repository.createProject({
             id: config.project.id,
@@ -221,10 +231,18 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
             githubProjectOwner: config.project.github_project.owner,
             githubProjectNumber: config.project.github_project.number,
             config,
-            configHash: (await loadConfig(runtime)).configHash,
+            configHash: loaded.configHash,
           });
         }
-        const provider = new OpenCodeProvider({ model });
+        // Documentation roles are routed like every other role; each provider keeps its own model.
+        const router = new ProviderRouter(routingConfigFromProject(config), {
+          env: runtime.env,
+          credentials: config.credentials ?? {},
+          ...(runtime.fetch ? { fetch: runtime.fetch } : {}),
+        });
+        const userRoute = router.route("docs_user");
+        const technicalRoute = router.route("docs_technical");
+        const reviewRoute = router.route("docs_review");
         const github = new GhGitHubProvider({
           repository: `${config.project.repository.owner}/${config.project.repository.name}`,
           owner: config.project.github_project.owner,
@@ -249,9 +267,8 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
           },
           workItem: { id: "docs-bootstrap", github_issue_number: null, title: "Documentation bootstrap", body: "", acceptance_criteria: [] },
           previewUrl: options.url ?? config.preview.url,
-          providers: { user: provider, technical: provider, review: provider },
+          providers: { user: userRoute.provider, technical: technicalRoute.provider, review: reviewRoute.provider },
           github,
-          model,
           ...(options.maxRounds ? { maxRounds: options.maxRounds } : {}),
         });
         runtime.stdout(JSON.stringify({
@@ -287,6 +304,53 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
     });
 
   const ui = program.command("ui").description("Optional per-user dashboard over the Core API");
+  ui.command("generate")
+    .description("Generate or refine the personal dashboard through the routed UI role")
+    .requiredOption("--theme <theme>", "Presentation theme the user asked for (changes no data or endpoint)")
+    .option("--title <title>", "Dashboard title")
+    .option("--root <dir>", "Dashboard directory relative to the project", ".factory/ui")
+    .action(async (options) => {
+      await withContext(runtime, async (context) => {
+        const { config, configHash } = await loadConfig(runtime);
+        const workspace = projectRoot(runtime);
+        new ProjectService(context.database).register({
+          id: config.project.id,
+          name: config.project.name,
+          repositoryOwner: config.project.repository.owner,
+          repositoryName: config.project.repository.name,
+          repositoryRemote: config.project.repository.remote,
+          githubProjectOwner: config.project.github_project.owner,
+          githubProjectNumber: config.project.github_project.number,
+          config,
+          configHash,
+        });
+        const router = new ProviderRouter(routingConfigFromProject(config), {
+          env: runtime.env,
+          credentials: config.credentials ?? {},
+          ...(runtime.fetch ? { fetch: runtime.fetch } : {}),
+        });
+        const route = router.route("ui");
+        const headSha = await new GitRepository({ repositoryPath: workspace }).currentHead(workspace);
+        const generated = await generateDashboard({
+          database: context.database,
+          projectId: config.project.id,
+          projectRoot: workspace,
+          headSha,
+          project: { id: config.project.id, name: config.project.name, repository: config.project.repository },
+          provider: route.provider,
+          model: route.model,
+          theme: options.theme as string,
+          ...(options.title ? { title: options.title as string } : {}),
+          rootRelative: options.root as string,
+        });
+        runtime.stdout(JSON.stringify({
+          root: generated.root,
+          result: generated.result,
+          dashboard: { files: generated.dashboard.files, endpoints: generated.dashboard.endpoints },
+        }));
+      });
+    });
+
   ui.command("validate")
     .description("Check that a generated dashboard only calls the Core API")
     .option("--root <dir>", "Dashboard directory", ".factory/ui")
@@ -434,6 +498,67 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
       });
     });
 
+  const remoteOps = program.command("remote-ops").description("Inspect and recover failed or uncertain remote operations");
+  remoteOps.command("list")
+    .description("List recorded remote operations")
+    .option("--run <runId>", "Only operations of this run")
+    .action(async (options) => {
+      await withContext(runtime, async (context) => {
+        runtime.stdout(JSON.stringify({
+          operations: context.repository.listRemoteOperations(options.run ? { runId: options.run as string } : {}),
+        }));
+      });
+    });
+  remoteOps.command("reconcile")
+    .description("Check GitHub for the marker of an in-flight or unknown operation and confirm it when found")
+    .option("--run <runId>", "Only operations of this run")
+    .option("--key <idempotencyKey>", "Only this operation")
+    .action(async (options) => {
+      await withContext(runtime, async (context) => {
+        const { config } = await loadConfig(runtime);
+        const github = new GhGitHubProvider({
+          repository: `${config.project.repository.owner}/${config.project.repository.name}`,
+          owner: config.project.github_project.owner,
+          projectNumber: config.project.github_project.number,
+          testBranch: config.branches.test,
+        });
+        const operations = context.repository
+          .listRemoteOperations(options.run ? { runId: options.run as string } : {})
+          .filter((operation) => operation.state !== "confirmed" && (!options.key || operation.idempotencyKey === options.key));
+        const reconciled = [];
+        for (const operation of operations) {
+          const outcome = await github.reconcileOperation(operation.idempotencyKey);
+          if (outcome.state === "confirmed") {
+            const result = outcome.result as { number?: number } | undefined;
+            const reference = result?.number === undefined ? undefined : String(result.number);
+            context.repository.setRemoteOperationState({
+              idempotencyKey: operation.idempotencyKey,
+              state: "confirmed",
+              ...(reference ? { remoteReference: reference } : {}),
+            });
+            reconciled.push({ key: operation.idempotencyKey, previous: operation.state, state: "confirmed", ...(reference ? { remoteReference: reference } : {}) });
+          } else {
+            context.repository.setRemoteOperationState({
+              idempotencyKey: operation.idempotencyKey,
+              state: "unknown",
+              ...(outcome.error ? { error: outcome.error } : {}),
+            });
+            reconciled.push({ key: operation.idempotencyKey, previous: operation.state, state: "unknown", ...(outcome.error ? { error: outcome.error } : {}) });
+          }
+        }
+        runtime.stdout(JSON.stringify({ reconciled }));
+      });
+    });
+  remoteOps.command("retry")
+    .description("Discard a known-failed operation so the next work run can plan it again")
+    .requiredOption("--key <idempotencyKey>", "Operation idempotency key")
+    .action(async (options) => {
+      await withContext(runtime, async (context) => {
+        context.repository.deleteFailedRemoteOperation(options.key as string);
+        runtime.stdout(JSON.stringify({ retried: options.key }));
+      });
+    });
+
   program.command("start")
     .description("Initialize the local Core and run migrations")
     .action(async () => {
@@ -473,6 +598,104 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
       });
     });
 
+  const intake = program.command("intake").description("Turn a request into a reviewable draft issue");
+  intake.command("draft")
+    .description("Run the intake role; it never creates a GitHub issue")
+    .requiredOption("--request <text>", "The user request")
+    .option("--title <title>", "Draft title")
+    .option("--work-item <id>", "Update an existing draft work item")
+    .action(async (options) => {
+      await withContext(runtime, async (context) => {
+        const result = await executeIntakeDraft(context, {
+          request: options.request as string,
+          ...(options.title ? { title: options.title as string } : {}),
+          ...(options.workItem ? { workItemId: options.workItem as string } : {}),
+        });
+        runtime.stdout(JSON.stringify(result));
+      });
+    });
+  intake.command("approve")
+    .description("Create the GitHub issue of a draft after explicit human approval")
+    .requiredOption("--work-item <id>", "Draft work item id")
+    .option("--label <label...>", "Issue labels")
+    .option("--backlog-status <status>", "Project status in the holding column", "Backlog")
+    .action(async (options) => {
+      await withContext(runtime, async (context) => {
+        const workItem = await executeIntakeApprove(context, {
+          workItemId: options.workItem as string,
+          ...(options.label ? { labels: options.label as string[] } : {}),
+          ...(options.backlogStatus ? { backlogStatus: options.backlogStatus as string } : {}),
+        });
+        runtime.stdout(JSON.stringify({ workItem }));
+      });
+    });
+
+  const plan = program.command("plan").description("Draft, approve and publish a vertical-slice plan");
+  plan.command("draft")
+    .description("Run the planning role and store a draft plan")
+    .requiredOption("--request <text>", "Planning request")
+    .option("--source-work-item <id>", "Work item that originated the plan")
+    .action(async (options) => {
+      await withContext(runtime, async (context) => {
+        const record = await executePlanDraft(context, {
+          request: options.request as string,
+          ...(options.sourceWorkItem ? { sourceWorkItemId: options.sourceWorkItem as string } : {}),
+        });
+        runtime.stdout(JSON.stringify(record));
+      });
+    });
+  plan.command("approve")
+    .description("Approve a draft plan so its tickets can be published")
+    .requiredOption("--plan <id>", "Plan id")
+    .action(async (options) => {
+      await withContext(runtime, async (context) => {
+        runtime.stdout(JSON.stringify(executePlanApprove(context, options.plan as string)));
+      });
+    });
+  plan.command("publish")
+    .description("Publish an approved plan as GitHub issues in the holding column; never authorizes Ready")
+    .requiredOption("--plan <id>", "Plan id")
+    .option("--label <label...>", "Issue labels")
+    .option("--backlog-status <status>", "Project status in the holding column", "Backlog")
+    .action(async (options) => {
+      await withContext(runtime, async (context) => {
+        const published = await executePlanPublish(context, {
+          planId: options.plan as string,
+          ...(options.label ? { labels: options.label as string[] } : {}),
+          ...(options.backlogStatus ? { backlogStatus: options.backlogStatus as string } : {}),
+        });
+        runtime.stdout(JSON.stringify({ published }));
+      });
+    });
+
+  program.command("research")
+    .description("Run the documentation research role; every guidance must cite a recorded source")
+    .requiredOption("--question <question>", "Documentation question")
+    .option("--work-item <id>", "Work item the question belongs to")
+    .action(async (options) => {
+      await withContext(runtime, async (context) => {
+        const result = await executeResearch(context, {
+          question: options.question as string,
+          ...(options.workItem ? { workItemId: options.workItem as string } : {}),
+        });
+        runtime.stdout(JSON.stringify(result));
+      });
+    });
+
+  program.command("ready")
+    .description("Explicitly authorize a work item as Ready (human decision)")
+    .option("--work-item <id>", "Work item id")
+    .option("--issue <number>", "GitHub issue number", Number)
+    .action(async (options) => {
+      await withContext(runtime, async (context) => {
+        const workItem = executeReady(context, {
+          ...(options.workItem ? { workItemId: options.workItem as string } : {}),
+          ...(options.issue === undefined ? {} : { issue: options.issue as number }),
+        });
+        runtime.stdout(JSON.stringify({ workItem }));
+      });
+    });
+
   program.command("work")
     .description("Start or continue a real run on the deterministic lanes with the routed providers")
     .option("--issue <number>", "GitHub issue to work on", Number)
@@ -503,8 +726,39 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
       });
     });
 
+  program.command("worker")
+    .description("Schedule authorized ready work items without an active run, up to max_concurrent_runs; comments the outcome on GitHub")
+    .option("--every <seconds>", "Keep running passes with this pause (default: one pass)", Number)
+    .action(async (options) => {
+      const pass = async (): Promise<WorkerPassResult> => {
+        let output: WorkerPassResult | undefined;
+        await withContext(runtime, async (context) => {
+          output = await executeWorkerPass(context);
+        });
+        return output!;
+      };
+      if (!options.every) {
+        runtime.stdout(JSON.stringify(await pass()));
+        return;
+      }
+      let stopping = false;
+      const stop = (): void => {
+        stopping = true;
+      };
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+      let iteration = 0;
+      while (!stopping) {
+        const result = await pass();
+        iteration += 1;
+        runtime.stdout(JSON.stringify({ pass: iteration, ...result }));
+        if (stopping) break;
+        await new Promise<void>((resolveWait) => setTimeout(resolveWait, Math.max(1, options.every as number) * 1000));
+      }
+    });
+
   program.command("run")
-    .description("Create or resume a run using M1 stub skills")
+    .description("Deprecated M1 stub run with deterministic stub skills; use work for real runs")
     .requiredOption("--issue <number>", "Issue number", Number)
     .option("--title <title>", "Issue title")
     .option("--body <body>", "Issue body", "")
@@ -558,6 +812,15 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
     .action(async (options) => {
       await withContext(runtime, async (context) => {
         runtime.stdout(JSON.stringify(context.workflow.pause(options.run, "stop requested")));
+      });
+    });
+
+  program.command("prune")
+    .description("Remove feature worktrees and scratch directories of terminal runs")
+    .option("--run <runId>", "Only this terminal run")
+    .action(async (options) => {
+      await withContext(runtime, async (context) => {
+        runtime.stdout(JSON.stringify(await executePrune(context, options.run ? { runId: options.run as string } : {})));
       });
     });
 

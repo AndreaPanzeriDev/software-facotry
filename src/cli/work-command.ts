@@ -13,6 +13,7 @@ import { PreviewService } from "../environments/preview-service.js";
 import type { EnvironmentProvider } from "../environments/provider.js";
 import { FactoryError } from "../errors/factory-error.js";
 import { ReleaseService } from "../gates/release-service.js";
+import { DocumentationReviewGate } from "../gates/documentation-review-gate.js";
 import { RepositoryDocumentationGate } from "../gates/repository-documentation-gate.js";
 import type { DocumentationVerifier } from "../gates/documentation.js";
 import { VerificationRunner } from "../gates/verification.js";
@@ -93,28 +94,53 @@ function policyVersion(config: ResolvedProjectConfig): string {
   }).slice(0, 12)}`;
 }
 
-function resolveWorkItem(
+function criteriaFromIssueBody(body: string): string[] {
+  return [...body.matchAll(/^\s*[-*]\s+\[[ xX]\]\s+(.+?)\s*$/gm)]
+    .map((match) => match[1]!.trim())
+    .filter((criterion) => criterion.length > 0);
+}
+
+async function resolveWorkItem(
   context: CliContext,
   work: WorkRepository,
   projectId: string,
   options: WorkOptions,
-): WorkItemRecord {
+  github: GitHubReader,
+): Promise<WorkItemRecord> {
   const issue = options.issue!;
   const existing = context.repository.getWorkItemByIssue(projectId, issue);
   let item = existing ? work.getWorkItem(String(existing.id)) : null;
   if (!item) {
-    if (!options.accept || options.accept.length === 0) {
+    // GitHub is the source of truth for a published issue: title, body and the
+    // acceptance checklist come from the issue itself unless explicit flags override them.
+    const explicitComplete = Boolean(options.title) && Boolean(options.accept && options.accept.length > 0);
+    let remote: Awaited<ReturnType<GitHubReader["getIssue"]>> | null = null;
+    if (!explicitComplete) {
+      try {
+        remote = await github.getIssue(issue);
+      } catch (error) {
+        if (!(error instanceof FactoryError) || error.code !== "issue_not_found") throw error;
+      }
+    }
+    const criteria = options.accept && options.accept.length > 0
+      ? options.accept
+      : remote
+        ? criteriaFromIssueBody(remote.body)
+        : [];
+    if (criteria.length === 0) {
       throw new FactoryError({
         code: "work_item_criteria_missing",
-        message: `Issue #${issue} is not imported yet: pass its acceptance criteria with --accept, or import it through intake`,
+        message: remote
+          ? `Issue #${issue} has no acceptance checklist: add "- [ ] ..." items or pass --accept`
+          : `Issue #${issue} is not imported yet: pass its acceptance criteria with --accept, or import it through intake`,
       });
     }
     item = work.createDraftWorkItem({
       id: `issue-${issue}`,
       projectId,
-      title: options.title ?? `Issue #${issue}`,
-      body: options.body ?? "",
-      acceptanceCriteria: options.accept,
+      title: options.title ?? remote?.title ?? `Issue #${issue}`,
+      body: options.body ?? remote?.body ?? "",
+      acceptanceCriteria: criteria,
     });
     item = work.attachIssue({ id: item.id, issueNumber: issue });
   } else if (options.accept && options.accept.length > 0 && item.acceptanceCriteria.length === 0) {
@@ -128,7 +154,7 @@ function resolveWorkItem(
   return options.authorize ? work.authorizeReady(item.id) : item;
 }
 
-function nextAction(run: RunRecord): string | undefined {
+export function nextAction(run: RunRecord): string | undefined {
   switch (run.state) {
     case "preview":
       return `Point your environment at the worktree, then confirm it: factory work --run ${run.id} --confirm-preview`;
@@ -171,6 +197,12 @@ export async function executeWork(
   const git = new GitRepository({ repositoryPath: projectRoot(runtime) });
   const work = new WorkRepository(database);
   const build = new BuildService(repository, work, workflow, git);
+  const github = dependencies.github ?? new GhGitHubProvider({
+    repository: `${config.project.repository.owner}/${config.project.repository.name}`,
+    owner: config.project.github_project.owner,
+    projectNumber: config.project.github_project.number,
+    testBranch: config.branches.test,
+  });
 
   let item: WorkItemRecord;
   let runId: string;
@@ -185,7 +217,7 @@ export async function executeWork(
     item = work.getWorkItem(run.workItemId);
     runId = run.id;
   } else {
-    item = resolveWorkItem(context, work, projectId, options);
+    item = await resolveWorkItem(context, work, projectId, options, github);
     const active = repository.getActiveRun(item.id);
     if (active) {
       runId = active.id;
@@ -233,13 +265,10 @@ export async function executeWork(
     assets: config.documentation.assets_path,
     featureMap: config.documentation.feature_map,
   };
-  const documentationGate = dependencies.documentationGate ?? new RepositoryDocumentationGate(git, documentationPaths);
-  const github = dependencies.github ?? new GhGitHubProvider({
-    repository: `${config.project.repository.owner}/${config.project.repository.name}`,
-    owner: config.project.github_project.owner,
-    projectNumber: config.project.github_project.number,
-    testBranch: config.branches.test,
-  });
+  const fallbackDocumentationGate = new RepositoryDocumentationGate(git, documentationPaths);
+  const documentationGate = dependencies.documentationGate ?? (useDocumentationRoles
+    ? new DocumentationReviewGate(repository, fallbackDocumentationGate)
+    : fallbackDocumentationGate);
   const release = new ReleaseService(repository, workflow, git, github, documentationGate, new VerificationRunner(resolve(paths.root, "artifacts")));
 
   const orchestrator = new RunOrchestrator(
@@ -268,6 +297,7 @@ export async function executeWork(
           privacy: config.documentation.screenshots.privacy,
         }),
       } : {}),
+      maxAttemptsPerRole: config.execution.max_attempts_per_role,
       ...(options.maxSteps ? { maxSteps: options.maxSteps } : {}),
     },
   );

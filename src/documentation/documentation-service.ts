@@ -110,7 +110,7 @@ export class DocumentationService {
       },
       onScreenshot: (record) => {
         this.repository.recordEvidence({
-          id: `evidence-docs-${record.sha256.slice(0, 16)}`,
+          id: `evidence-docs-${run.id}-${record.sha256.slice(0, 16)}`,
           runId: run.id,
           type: "screenshot",
           uri: record.path,
@@ -143,6 +143,30 @@ export class DocumentationService {
       },
     });
     if (result.status === "approved") {
+      // Persist the documentation review verdict at this HEAD so later gates (the production PR)
+      // judge the reviewed documentation, not just the presence of files.
+      this.repository.recordEvidence({
+        id: `evidence-docs-review-${run.id}-${result.headSha.slice(0, 12)}`,
+        runId: run.id,
+        type: "report",
+        uri: `factory://docs-review/${run.id}/${result.headSha}`,
+        sha256: createHash("sha256").update(JSON.stringify({
+          runId: run.id,
+          headSha: result.headSha,
+          coverage: result.coverage,
+          documents: result.documents,
+          screenshots: result.screenshots.map((shot) => shot.path),
+        })).digest("hex"),
+        headSha: result.headSha,
+        mediaType: "application/json",
+        privacy: "local",
+        metadata: {
+          verdict: "approved",
+          coverage: result.coverage,
+          documents: result.documents,
+          screenshots: result.screenshots.map((shot) => shot.path),
+        },
+      });
       this.workflow.dispatch("DOCS_REVIEW_PASSED", run.id, { headSha: result.headSha });
     }
     return result;

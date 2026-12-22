@@ -1,5 +1,6 @@
 export { ReleaseService } from "./release-service.js";
 export type { MasterPrResult, TestIntegrationResult } from "./release-service.js";
+export { DocumentationReviewGate } from "./documentation-review-gate.js";
 export { RepositoryDocumentationGate } from "./repository-documentation-gate.js";
 export type { DocumentationGatePaths } from "./repository-documentation-gate.js";
 export { VerificationRunner } from "./verification.js";

@@ -29,7 +29,7 @@ export class CodexProvider implements AgentProvider {
   constructor(private readonly options: CodexProviderOptions) {}
 
   manifest(): AdapterManifest {
-    return { id: "codex", version: "1.0.0", capabilities: { github_write: false, tools: "cli" } };
+    return { id: "codex", version: "1.0.0", capabilities: { github_write: false, tools: "cli", tool_enforcement: "sandbox" } };
   }
 
   async discoverModels(): Promise<ModelDescriptor[]> {

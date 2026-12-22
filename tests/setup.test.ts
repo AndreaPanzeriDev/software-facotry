@@ -135,7 +135,7 @@ describe("factory setup command", () => {
       expect(JSON.parse(errors.at(-1)!).error).toBe("setup_incomplete");
 
       expect(await runCli(["docs", "bootstrap"], runtime)).toBe(1);
-      expect(JSON.parse(errors.at(-1)!).error).toBe("model_required");
+      expect(JSON.parse(errors.at(-1)!).error).toBe("provider_profile_not_found");
     } finally {
       await workspace.cleanup();
     }

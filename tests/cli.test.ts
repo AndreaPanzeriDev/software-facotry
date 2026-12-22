@@ -163,7 +163,7 @@ describe("factory CLI", () => {
       expect(await runCli(["work", "--issue", "42", "--title", "Work", "--accept", "It works"], harness.runtime)).toBe(1);
       expect(lastJson(harness.errors).error).toBe("preflight_failed");
 
-      expect(await runCli(["work", "--issue", "42", "--authorize"], harness.runtime)).toBe(1);
+      expect(await runCli(["work", "--issue", "42", "--title", "Work", "--accept", "It works", "--authorize"], harness.runtime)).toBe(1);
       expect(lastJson(harness.errors).error).toBe("provider_profile_not_found");
     } finally {
       await workspace.cleanup();
@@ -188,6 +188,36 @@ describe("factory CLI", () => {
 
       expect(await runCli(["work", "--run", active!.id], harness.runtime)).toBe(1);
       expect(lastJson(harness.output)).toMatchObject({ runId: active!.id, state: "failed", stop: "failed" });
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+
+  it("lists failed remote operations and retries one only on explicit request", async () => {
+    const { workspace, harness } = await createCliHarness();
+    try {
+      await initProject(harness);
+      const context = await openCliContext(harness.runtime);
+      context.repository.createRemoteOperation({
+        id: "op-1",
+        operationType: "create_master_pr",
+        idempotencyKey: "run-9:create-master-pr",
+        requestHash: "a".repeat(64),
+      });
+      context.repository.startRemoteOperation("run-9:create-master-pr");
+      context.repository.setRemoteOperationState({ idempotencyKey: "run-9:create-master-pr", state: "failed", error: "HTTP 405" });
+      context.database.close();
+      await context.release();
+
+      expect(await runCli(["remote-ops", "list"], harness.runtime)).toBe(0);
+      expect(lastJson(harness.output).operations).toEqual([
+        expect.objectContaining({ idempotencyKey: "run-9:create-master-pr", state: "failed", lastError: "HTTP 405" }),
+      ]);
+
+      expect(await runCli(["remote-ops", "retry", "--key", "run-9:create-master-pr"], harness.runtime)).toBe(0);
+      expect(lastJson(harness.output)).toEqual({ retried: "run-9:create-master-pr" });
+      expect(await runCli(["remote-ops", "retry", "--key", "run-9:create-master-pr"], harness.runtime)).toBe(1);
+      expect(lastJson(harness.errors).error).toBe("remote_operation_not_found");
     } finally {
       await workspace.cleanup();
     }
