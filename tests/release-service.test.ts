@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { StubGitHubProvider } from "../src/adapters/github/stub-github-provider.js";
 import type { MergeResult, OperationContext } from "../src/adapters/github/types.js";
+import { FactoryError } from "../src/errors/factory-error.js";
 import { ReleaseService } from "../src/gates/release-service.js";
 import { StubDocumentationVerifier } from "../src/gates/documentation.js";
 import { VerificationRunner } from "../src/gates/verification.js";
@@ -68,6 +69,10 @@ class RemoteMergingGitHub extends StubGitHubProvider {
   }
 
   override async mergeTestPullRequest(number: number, _operation: OperationContext): Promise<MergeResult> {
+    const pullRequest = await this.getPullRequest(number);
+    if (pullRequest.draft) {
+      throw new FactoryError({ code: "gh_command_failed", message: "Pull Request is still a draft" });
+    }
     const mergeCommitOid = await this.squash();
     this.simulateHumanMerge(number, mergeCommitOid);
     return { number, state: "MERGED", mergeCommitOid };
@@ -171,6 +176,36 @@ describe("ReleaseService", () => {
       });
       expect(result.status).toBe("integrated");
       expect(result.pullRequest?.state).toBe("MERGED");
+      expect(harness.database.workflow.getRun("run-1").state).toBe("test_verification");
+    } finally {
+      await cleanup(harness);
+    }
+  });
+
+  it("marks an existing draft test PR ready before an automatic merge", async () => {
+    const harness = await createReleaseHarness(undefined, { merging: true });
+    try {
+      const waiting = await harness.release.integrateTest({
+        runId: "run-1",
+        featureWorktreePath: harness.worktree.path,
+        mode: "pull_request",
+        autoMerge: false,
+        title: "Feature",
+        body: "Feature body",
+      });
+      expect(waiting.status).toBe("waiting");
+      expect(waiting.pullRequest?.draft).toBe(true);
+
+      const merged = await harness.release.integrateTest({
+        runId: "run-1",
+        featureWorktreePath: harness.worktree.path,
+        mode: "pull_request",
+        autoMerge: true,
+        title: "Feature",
+        body: "Feature body",
+      });
+      expect(merged).toMatchObject({ status: "integrated" });
+      expect(merged.pullRequest).toMatchObject({ state: "MERGED", draft: false });
       expect(harness.database.workflow.getRun("run-1").state).toBe("test_verification");
     } finally {
       await cleanup(harness);

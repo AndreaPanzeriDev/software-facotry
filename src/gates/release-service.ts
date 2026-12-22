@@ -76,7 +76,8 @@ export class ReleaseService {
         baseRefName: testBranch,
         headRefName: await this.git.currentBranch(input.featureWorktreePath),
         headRefOid: headSha,
-        draft: true,
+        // GitHub refuses to merge a draft pull request; an automatic test merge needs a ready one.
+        draft: input.autoMerge === false,
       }, operation),
       reference: (pullRequest) => String(pullRequest.number),
     });
@@ -86,6 +87,19 @@ export class ReleaseService {
       // A human merged the test pull request while the run was waiting for it.
       await this.recordTestMerge(run.id, testBranch, pullRequest.mergeCommitOid);
       return { status: "integrated", mergeSha: pullRequest.mergeCommitOid, pullRequest };
+    }
+    if (pullRequest.state === "OPEN" && pullRequest.draft) {
+      // A pull request created earlier as a draft (or by an older version) must be marked
+      // ready before GitHub accepts the merge.
+      await runRemoteOperation(this.repository, {
+        key: `${run.id}:test-pr-ready:${prNumber}:${headSha}`,
+        type: "mark_test_pr_ready",
+        runId: run.id,
+        payload: { prNumber, headSha },
+        expectedHeadSha: headSha,
+        execute: (operation) => this.github.updatePullRequest(Number(prNumber), { draft: false }, operation),
+        reference: () => String(prNumber),
+      });
     }
 
     const mergeSha = await runRemoteOperation(this.repository, {
