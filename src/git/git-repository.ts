@@ -217,7 +217,7 @@ export class GitRepository {
       await execFileAsync(
         "git",
         ["-C", this.repositoryPath, "fetch", "--no-tags", remote, `+refs/heads/${input.branch}:refs/remotes/${remote}/${input.branch}`],
-        { cwd: this.repositoryPath },
+        { cwd: this.repositoryPath, timeout: 120_000 },
       );
     } catch (error) {
       throw new FactoryError({

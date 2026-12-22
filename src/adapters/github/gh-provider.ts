@@ -44,7 +44,8 @@ interface ProjectItemsData {
 export const defaultGhExecutor: GhExecutor = {
   async run(args) {
     try {
-      const { stdout, stderr } = await execFileAsync("gh", args, { maxBuffer: 32 * 1024 * 1024 });
+      // External CLI: a stuck network must fail as an unknown outcome, not hang the Core forever.
+      const { stdout, stderr } = await execFileAsync("gh", args, { maxBuffer: 32 * 1024 * 1024, timeout: 120_000 });
       return { stdout, stderr, code: 0 };
     } catch (error) {
       const failure = error as { code?: number | string; stdout?: string; stderr?: string; message: string };
