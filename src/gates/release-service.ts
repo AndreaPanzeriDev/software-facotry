@@ -53,20 +53,14 @@ export class ReleaseService {
         runId: run.id,
         payload: { headSha, testBranch },
         expectedHeadSha: headSha,
-        execute: async () => {
-          const mergeSha = await this.git.mergeFeatureIntoTest({
-            featureWorktreePath: input.featureWorktreePath,
-            testBranch,
-            expectedHeadSha: headSha,
-          });
-          if (!(await this.git.verifyAncestry(mergeSha, `origin/${testBranch}`))) {
-            throw new FactoryError({ code: "test_merge_unverified", message: "The direct test merge is not present on the remote test branch" });
-          }
-          return mergeSha;
-        },
+        execute: async () => this.git.mergeFeatureIntoTest({
+          featureWorktreePath: input.featureWorktreePath,
+          testBranch,
+          expectedHeadSha: headSha,
+        }),
         reference: (mergeSha) => mergeSha,
       });
-      this.workflow.dispatch("TEST_INTEGRATED", run.id, { testMergeSha: mergeSha, verifiedRemote: true });
+      await this.recordTestMerge(run.id, testBranch, mergeSha);
       return { status: "integrated", mergeSha };
     }
 
@@ -87,7 +81,12 @@ export class ReleaseService {
       reference: (pullRequest) => String(pullRequest.number),
     });
     const pullRequest = await this.github.getPullRequest(Number(prNumber));
-    if (input.autoMerge === false) return { status: "waiting", pullRequest };
+    if (input.autoMerge === false && pullRequest.state !== "MERGED") return { status: "waiting", pullRequest };
+    if (input.autoMerge === false && pullRequest.mergeCommitOid) {
+      // A human merged the test pull request while the run was waiting for it.
+      await this.recordTestMerge(run.id, testBranch, pullRequest.mergeCommitOid);
+      return { status: "integrated", mergeSha: pullRequest.mergeCommitOid, pullRequest };
+    }
 
     const mergeSha = await runRemoteOperation(this.repository, {
       key: `${run.id}:merge-test-pr:${prNumber}:${headSha}`,
@@ -109,8 +108,21 @@ export class ReleaseService {
     if (merged.state !== "MERGED" || merged.mergeCommitOid !== mergeSha) {
       throw new FactoryError({ code: "test_merge_unverified", message: "The test pull request is not confirmed as merged" });
     }
-    this.workflow.dispatch("TEST_INTEGRATED", run.id, { testMergeSha: mergeSha, verifiedRemote: true });
+    await this.recordTestMerge(run.id, testBranch, mergeSha);
     return { status: "integrated", mergeSha, pullRequest: merged };
+  }
+
+  /** Fetches the test branch and proves the merge commit is reachable from it before advancing. */
+  private async recordTestMerge(runId: string, testBranch: string, mergeSha: string): Promise<void> {
+    await this.git.fetchBranch({ branch: testBranch });
+    if (!(await this.git.verifyAncestry(mergeSha, `origin/${testBranch}`))) {
+      throw new FactoryError({
+        code: "test_merge_unverified",
+        message: `The test merge ${mergeSha} is not reachable from origin/${testBranch}`,
+        details: { mergeSha, testBranch },
+      });
+    }
+    this.workflow.dispatch("TEST_INTEGRATED", runId, { testMergeSha: mergeSha, verifiedRemote: true });
   }
 
   async verifyTest(input: {
@@ -125,6 +137,14 @@ export class ReleaseService {
     const mergeSha = run.testMergeSha;
     if (!mergeSha) throw new FactoryError({ code: "test_merge_missing", message: "No test merge is registered" });
     if (input.commands.length === 0) throw new FactoryError({ code: "verification_commands_required", message: "Test verification requires at least one command" });
+    await this.git.fetchBranch({ branch: run.testBranch });
+    if (!(await this.git.verifyAncestry(mergeSha, `origin/${run.testBranch}`))) {
+      throw new FactoryError({
+        code: "test_merge_unverified",
+        message: `The test merge ${mergeSha} is not reachable from origin/${run.testBranch}`,
+        details: { mergeSha, testBranch: run.testBranch },
+      });
+    }
     const worktree = await this.git.createDetachedWorktree({
       worktreePath: resolve(dirname(input.featureWorktreePath), `verify-${run.id}`),
       commitSha: mergeSha,
@@ -171,6 +191,9 @@ export class ReleaseService {
       });
     }
 
+    // The merge preview must start from the current production branch, including merges
+    // made on GitHub since this clone last fetched.
+    await this.git.fetchBranch({ branch: productionBranch });
     const preview = await this.git.createMergePreview({
       featureWorktreePath: input.featureWorktreePath,
       baseBranch: productionBranch,
@@ -230,6 +253,9 @@ export class ReleaseService {
     if (pullRequest.state !== "MERGED" || pullRequest.mergeCommitOid !== input.mergeCommitSha) {
       throw new FactoryError({ code: "master_merge_unverified", message: "The master pull request is not confirmed as merged with this commit" });
     }
+    // The human merge happened on GitHub: fetch production before checking the local
+    // remote-tracking ref, otherwise a fresh merge commit is never found.
+    await this.git.fetchBranch({ branch: productionBranch });
     if (!(await this.git.verifyAncestry(input.mergeCommitSha, `origin/${productionBranch}`))) {
       throw new FactoryError({ code: "master_merge_unverified", message: "The merge commit is not reachable from master" });
     }

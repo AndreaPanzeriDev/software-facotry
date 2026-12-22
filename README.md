@@ -112,9 +112,10 @@ factory work --run run-42-…            # continue after a gate
 - `--run` continues a specific run and tells you the next human action in `next`.
 - `--confirm-preview` is the human decision that the environment now serves the worktree; the Core records the evidence and moves on.
 - `approve-local` stays a separate human command: `work` never approves on your behalf.
-- When the production pull request is merged by a human, `work` observes it — the pull request is confirmed merged and the merge commit must be reachable from the production branch — and only then records the approval and closes the run. It never merges.
+- Hosted merges happen on GitHub, so the Core fetches the branch before acting on a merge it did not create: the test branch before confirming the test merge and before test verification, the production branch before the merge preview and before checking that a human merge is reachable. A merge it cannot see after fetching is refused (`test_merge_unverified`, `master_merge_unverified`), and an unreachable remote fails with retryable `remote_fetch_failed`.
+- When the production pull request is merged by a human, `work` observes it — the pull request is confirmed merged, production is fetched and the merge commit must be reachable from it — and only then records the approval and closes the run. It never merges.
 - Providers come from the profiles in `.factory/local.json` and the role assignments in `.factory/project.json`; independence and capability gates are enforced, and a missing profile fails with `provider_profile_not_found`.
-- The output carries `routes` (role, profile, provider, model), `steps`, `next` and, on failure, `failure` with its code and details.
+- The output carries `routes` (role, profile, provider, model), `steps`, `next` and, on failure, `failure` with its code and details. The exit code is `1` when the run stops as `failed` and `0` for human gates and waiting states, so a script can tell a failure from a pause.
 
 ## Vendored skills
 

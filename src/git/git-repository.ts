@@ -201,6 +201,47 @@ export class GitRepository {
     }
   }
 
+  /**
+   * Fetches one branch from a remote and refreshes its remote-tracking ref. GitHub-side
+   * merges create commits the local repository has never seen, so the Core must fetch
+   * before verifying ancestry or checking out the merged commit.
+   */
+  async fetchBranch(input: { branch: string; remote?: string }): Promise<string> {
+    const remote = input.remote ?? "origin";
+    for (const [kind, name] of [["remote", remote], ["branch", input.branch]] as const) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(name) || name.includes("..")) {
+        throw new FactoryError({ code: "invalid_ref_name", message: `Invalid ${kind} name: ${name}` });
+      }
+    }
+    try {
+      await execFileAsync(
+        "git",
+        ["-C", this.repositoryPath, "fetch", "--no-tags", remote, `+refs/heads/${input.branch}:refs/remotes/${remote}/${input.branch}`],
+        { cwd: this.repositoryPath },
+      );
+    } catch (error) {
+      throw new FactoryError({
+        code: "remote_fetch_failed",
+        message: `Unable to fetch ${input.branch} from ${remote}`,
+        retryable: true,
+        outcome: "known",
+        cause: error,
+      });
+    }
+    return this.gitOutput(["-C", this.repositoryPath, "rev-parse", `refs/remotes/${remote}/${input.branch}`]);
+  }
+
+  /** True when the commit object exists in the local repository. */
+  async hasCommit(commitSha: string): Promise<boolean> {
+    if (!/^[a-f0-9]{40}$/.test(commitSha)) return false;
+    try {
+      await execFileAsync("git", ["-C", this.repositoryPath, "cat-file", "-e", `${commitSha}^{commit}`], { cwd: this.repositoryPath });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Files tracked at a commit in a worktree, as repository-relative paths. */
   async listFiles(worktreePath: string, ref = "HEAD"): Promise<string[]> {
     const output = await this.gitOutput(["-C", resolve(worktreePath), "ls-tree", "-r", "--name-only", ref]);

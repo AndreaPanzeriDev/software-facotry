@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { runCli } from "../src/cli/app.js";
 import { openCliContext, type CliRuntime } from "../src/cli/runtime.js";
@@ -163,6 +165,29 @@ describe("factory CLI", () => {
 
       expect(await runCli(["work", "--issue", "42", "--authorize"], harness.runtime)).toBe(1);
       expect(lastJson(harness.errors).error).toBe("provider_profile_not_found");
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+
+  it("exits with 1 when factory work leaves the run failed, still printing the result", async () => {
+    const { workspace, repository, harness } = await createCliHarness();
+    try {
+      await initProject(harness);
+      await writeFile(resolve(repository, ".factory/local.json"), JSON.stringify({
+        schema_version: 1,
+        providers: { default_profile: "flash", profiles: { flash: { provider: "opencode", model: "stub-model" } } },
+      }), "utf8");
+      expect(await runCli(["run", "--issue", "42"], harness.runtime)).toBe(0);
+      const context = await openCliContext(harness.runtime);
+      const active = context.repository.getActiveRun("issue-42");
+      expect(active).not.toBeNull();
+      context.workflow.fail(active!.id, "simulated failure");
+      context.database.close();
+      await context.release();
+
+      expect(await runCli(["work", "--run", active!.id], harness.runtime)).toBe(1);
+      expect(lastJson(harness.output)).toMatchObject({ runId: active!.id, state: "failed", stop: "failed" });
     } finally {
       await workspace.cleanup();
     }

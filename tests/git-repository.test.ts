@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { GitRepository } from "../src/git/git-repository.js";
@@ -104,6 +104,38 @@ describe("GitRepository", () => {
         featureWorktreePath: worktree.path,
         expectedHeadSha: "a".repeat(40),
       })).rejects.toMatchObject({ code: "head_mismatch" });
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+
+  it("fetches a branch pushed from another clone and reports whether a commit exists", async () => {
+    const workspace = await createTestWorkspace();
+    try {
+      const repositoryPath = await createTestRepository(workspace);
+      await execFileAsync("git", ["-C", repositoryPath, "branch", "test", "master"]);
+      await execFileAsync("git", ["-C", repositoryPath, "push", "--quiet", "origin", "test"]);
+      const repository = new GitRepository({ repositoryPath });
+
+      const other = await mkdtemp(join(workspace.root, "other-clone-"));
+      await execFileAsync("git", ["clone", "--quiet", resolve(workspace.root, "remote.git"), other]);
+      await execFileAsync("git", ["-C", other, "config", "user.name", "GitHub"]);
+      await execFileAsync("git", ["-C", other, "config", "user.email", "github@example.invalid"]);
+      await execFileAsync("git", ["-C", other, "checkout", "--quiet", "-B", "test", "origin/test"]);
+      await writeFile(resolve(other, "remote.txt"), "remote\n");
+      await execFileAsync("git", ["-C", other, "add", "remote.txt"]);
+      await execFileAsync("git", ["-C", other, "commit", "-q", "-m", "Remote change"]);
+      const remoteSha = (await execFileAsync("git", ["-C", other, "rev-parse", "HEAD"])).stdout.trim();
+      await execFileAsync("git", ["-C", other, "push", "--quiet", "origin", "test"]);
+
+      expect(await repository.hasCommit(remoteSha)).toBe(false);
+      expect(await repository.verifyAncestry(remoteSha, "origin/test")).toBe(false);
+      expect(await repository.fetchBranch({ branch: "test" })).toBe(remoteSha);
+      expect(await repository.hasCommit(remoteSha)).toBe(true);
+      expect(await repository.verifyAncestry(remoteSha, "origin/test")).toBe(true);
+      expect(await repository.hasCommit("not-a-sha")).toBe(false);
+      await expect(repository.fetchBranch({ branch: "missing-branch" })).rejects.toMatchObject({ code: "remote_fetch_failed", retryable: true });
+      await expect(repository.fetchBranch({ branch: "--upload-pack=evil" })).rejects.toMatchObject({ code: "invalid_ref_name" });
     } finally {
       await workspace.cleanup();
     }

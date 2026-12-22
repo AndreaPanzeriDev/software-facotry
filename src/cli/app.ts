@@ -20,6 +20,7 @@ import { executeWork } from "./work-command.js";
 import { loadConfig, openCliContext, projectRoot, type CliContext, type CliRuntime } from "./runtime.js";
 
 export async function runCli(args: string[], runtime: CliRuntime): Promise<number> {
+  let commandExitCode = 0;
   const program = new Command();
   program
     .name("factory")
@@ -497,6 +498,8 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
           ...(options.maxSteps ? { maxSteps: options.maxSteps as number } : {}),
         });
         runtime.stdout(JSON.stringify(result));
+        // A failed run must be detectable by scripts; human gates and waiting stays 0.
+        if (result.stop === "failed") commandExitCode = 1;
       });
     });
 
@@ -560,7 +563,7 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
 
   try {
     await program.parseAsync(["node", "factory", ...args]);
-    return 0;
+    return commandExitCode;
   } catch (error) {
     if ((error as { code?: string }).code === "commander.helpDisplayed") return 0;
     const code = error instanceof FactoryError ? error.code : "cli_error";

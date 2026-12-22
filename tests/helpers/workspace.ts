@@ -37,5 +37,6 @@ export async function createTestRepository(workspace: TestWorkspace): Promise<st
   await execFileAsync("git", ["-C", repository, "commit", "-m", "Initial commit"]);
   await execFileAsync("git", ["init", "--bare", remote]);
   await execFileAsync("git", ["-C", repository, "remote", "add", "origin", remote]);
+  await execFileAsync("git", ["-C", repository, "push", "--quiet", "-u", "origin", "master"]);
   return repository;
 }
