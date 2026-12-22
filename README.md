@@ -4,6 +4,10 @@ Personal, provider-independent software factory with a deterministic TypeScript 
 
 The current milestone is **M5 — release, recovery and hardening**. It is intended for disposable test repositories, not for production use.
 
+- **[End-user guide](docs/user/usage.md)** — how to run work through the human gates, recover remote operations, use the worker and the dashboard.
+- **[Installation guide](docs/user/installation.md)** — prerequisites, build, project setup and provider profiles.
+- The rest of this file is the technical overview and reference.
+
 ## Requirements
 
 - Node.js 24 or newer
