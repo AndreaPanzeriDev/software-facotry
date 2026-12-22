@@ -108,6 +108,8 @@ waits for you to confirm it. If you want the factory to start and own the previe
 process, set `preview.start_if_needed` to `true` in `.factory/project.json` (for
 example for `existing_command` or `docker_compose`).
 
+<a id="provider-profiles"></a>
+
 ### 2. Provider profiles in `.factory/local.json`
 
 Profiles are personal and stay in `.factory/local.json`, which must not be committed.
