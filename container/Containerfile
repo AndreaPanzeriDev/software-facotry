@@ -103,4 +103,5 @@ ENV HOME=/state/home \
 
 USER ${HOST_UID}:${HOST_GID}
 WORKDIR /state
-CMD ["sleep", "infinity"]
+# Signal-aware keep-alive: responds to SIGTERM immediately and reaps background sleeps.
+CMD ["bash", "-c", "trap 'exit 0' TERM INT; while :; do sleep 86400 & wait $!; done"]
