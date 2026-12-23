@@ -1,38 +1,47 @@
 # Installation guide
 
-This guide is for the person using the factory on their own machine. It covers the
-prerequisites, the build, the project configuration and the provider setup. For the
-daily workflow see [usage.md](usage.md).
-
-## Prerequisites
-
-- **Node.js 24 or newer** (`node --version`).
-- **pnpm 12.30.1**. If Corepack is unavailable, invoke it through `npx` as shown below.
-- **Git** with push access to the project repository.
-- **GitHub CLI (`gh`)** installed and logged in to the account that can write the
-  project repository and its GitHub Project:
-
-  ```sh
-  gh auth status
-  ```
-
-- **An agent provider**. The simplest is OpenCode (`opencode` on your `PATH`) with a
-  subscription or API access to a model. Claude Code, Codex and any
-  OpenAI-compatible HTTP endpoint through OpenRouter are also supported. See
-  [Provider profiles](#provider-profiles).
-
-- Optional: a Sentry token (`SENTRY_AUTH_TOKEN`) for the Sentry integration.
+This guide is for the person using the factory on their own machine. For the daily
+workflow after setup see [usage.md](usage.md).
 
 The factory is personal and single-user. It listens only on `127.0.0.1` and assumes
 the person running it is the only human actor. Use disposable repositories while you
 try it.
 
-## Quick container setup (Docker or Podman, Linux)
+## Choose your installation path (two alternatives)
 
-Instead of installing Node 24 and the agent CLIs on your host, you can build and run the
-factory in a container with one guided command. It builds from your **local source
-checkout** of `software-factory`, so the code inside the image is the branch you have
-checked out.
+You can install Software Factory in **two different, alternative ways**. Choose **one**
+of the two paths below: the prerequisites are specific to each path, not cumulative.
+
+| | **Option A: container installation** | **Option B: native host installation (from zero)** |
+| --- | --- | --- |
+| How it works | A guided script builds a container image from a local checkout of the factory and runs everything inside that container. | You install the toolchain and dependencies directly on your OS and run `factory` natively. |
+| What you install on the host | **Only `bash`, `git`, and Docker or Podman** (running, with your user allowed to use it). Nothing else. | The full host prerequisites: Node.js 24+, pnpm 12.30.1, Git, `gh`, and your agent provider CLI (or API access). |
+| Where Node, pnpm, `gh`, agent CLIs and Chromium live | Already installed inside the container image. You do **not** install them on the host. | Installed on your host, under your normal user environment. |
+| Where logins and credentials live | Interactive logins run inside the container and are stored in `<project>/software-factory/home/`; API keys go in `<project>/software-factory/.env`. | Host `~/.config/gh`, the host agent CLI auth store, and `.factory/local.json` (credential references only). |
+| How you run `factory` afterwards | Through the generated wrapper: `./software-factory/bin/factory <command>` from the project root. | `factory` directly (via an alias/wrapper or `node /path/to/dist/cli/main.js <command>`). |
+| Platform and entry point | Linux, Docker or Podman — jump to [Option A](#option-a-container-installation-docker-or-podman-linux). | Any host OS with Node 24 — jump to [Option B](#option-b-native-installation-from-zero-on-your-host). |
+
+If you choose **Option A**, skip the native prerequisites and the host build section of
+Option B entirely: Node 24 and pnpm listed there are **not** required on your machine.
+
+## Option A: container installation (Docker or Podman, Linux)
+
+This is the "from zero inside the container" path: it builds a complete environment
+(dependencies and agent tools included) inside a container with one guided command. It
+builds from your **local source checkout** of `software-factory`, so the code inside the
+image is the branch you have checked out.
+
+**Host prerequisites for Option A only** (nothing else is needed on the host):
+- `bash` and `git` (the script uses host `git` to inspect the repository and its
+  `.gitignore` before entering the container).
+- **Docker or Podman** installed and working for your user (for Podman rootless, standard
+  `subuid`/`subgid` ranges must be configured). The script does not run `sudo` or install
+  Docker/Podman for you.
+- Network access to download base packages, `gh`, agent CLIs and build dependencies
+  during the image build, and your GitHub/model accounts for the guided logins that follow.
+
+Everything else — Node 24, pnpm `12.30.1`, `gh`, OpenCode/Claude Code/Codex binaries and
+Chromium — is built into the image, and `gh` login happens inside the container.
 
 Clone the factory repository once (you can keep this checkout anywhere), then run the
 wizard **inside the project repository** the factory will work on:
@@ -132,9 +141,40 @@ The dashboard command `factory ui serve` is not exposed through the container po
 by default: it binds `127.0.0.1` inside the container. Use it from a host installation or
 on a host-network setup if you need the dashboard.
 
-## Install and verify the factory (manual host installation)
+## Option B: native installation from zero on your host
 
-Clone the factory repository and install its dependencies:
+Follow this path when you do **not** want containers and want `factory` to run directly on
+your machine.
+
+### Prerequisites for Option B (host prerequisites)
+
+You need **all** of these installed on the host before building:
+
+- **Node.js 24 or newer** (`node --version`, verify with `which node` that a version
+  manager is actually active and not shadowed by an older system Node).
+- **pnpm 12.30.1**. If Corepack is unavailable, invoke it through `npx` as shown below.
+- **Git** with push access to the project repository (and a configured `user.name` and
+  `user.email`).
+- **GitHub CLI (`gh`)** installed on the host and logged in to the account that can write
+  the project repository and its GitHub Project (Project access requires the `project`
+  token scope, not just `repo`):
+
+  ```sh
+  gh auth status
+  gh auth refresh -s project   # only if the `project` scope is missing
+  ```
+
+- **An agent provider** on the host. The simplest is OpenCode (`opencode` on your `PATH`)
+  with a subscription or API access to a model. Claude Code, Codex and any
+  OpenAI-compatible HTTP endpoint through OpenRouter are also supported. See
+  [Provider profiles](#provider-profiles).
+
+- Optional: a Sentry token (`SENTRY_AUTH_TOKEN`) for the Sentry integration.
+
+### Build and verify on the host
+
+Clone the factory repository and install its dependencies with Node 24 active in the same
+shell (the native SQLite dependency is compiled for the Node version used during install):
 
 ```sh
 git clone <factory-repository-url> software-factory
@@ -161,7 +201,23 @@ Set `FACTORY_HOME` to isolate a test or use another location:
 export FACTORY_HOME=/path/to/isolated/factory-home
 ```
 
-## Prepare the project repository
+## Project configuration reference
+
+> **Which path uses this section?**
+> - **Option A (container):** the wizard has **already** created `.factory/project.json`
+>   and `.factory/local.json` for you through `factory onboard`, and persisted your
+>   container logins. You normally do not need to run the steps below; skip to
+>   [Preview environment](#3-preview-environment) or [First run checklist](#first-run-checklist).
+>   Whenever an example below runs `factory ...`, use `./software-factory/bin/factory ...`
+>   instead so the command runs inside your project container. To adjust provider
+>   profiles later, edit `<project>/.factory/local.json` and verify with
+>   `./software-factory/bin/factory providers --check` (or run
+>   `./software-factory/bin/factory onboard` again to repeat the guided prompts inside
+>   the container).
+> - **Option B (native host):** complete the following steps after the host build, using
+>   your `factory` alias/wrapper.
+
+## Prepare the project repository (primarily for Option B)
 
 All commands other than the global ones run **inside the project repository** you
 want the factory to work on. Clone that repository and make sure it has the production
@@ -358,6 +414,8 @@ feature branches, documentation branches and pull requests.
 
 ## First run checklist
 
+For **Option B (native host)** run:
+
 ```sh
 cd /path/to/your-project
 factory doctor
@@ -365,8 +423,18 @@ factory providers --check
 factory status
 ```
 
+For **Option A (container)** run the same checks through the wrapper from the project root:
+
+```sh
+cd /path/to/your-project
+./software-factory/bin/factory doctor
+./software-factory/bin/factory providers --check
+./software-factory/bin/factory status
+```
+
 Then follow [usage.md](usage.md) to prepare an issue, run it through the human gates
-and close the production pull request.
+and close the production pull request (with `./software-factory/bin/factory` instead of
+`factory` when using Option A).
 
 ## Troubleshooting setup
 

@@ -8,23 +8,35 @@ The current milestone is **M5 — release, recovery and hardening**. It is inten
 - **[Installation guide](docs/user/installation.md)** — guided container setup (Docker/Podman), prerequisites, manual build, project setup and provider profiles.
 - The rest of this file is the technical overview and reference.
 
-## Quick container setup (Docker or Podman, Linux)
+## Installation: two alternative paths
 
-To avoid installing Node 24 and agent CLIs on the host, run the guided wizard from inside a target project repository:
+There are two ways to install the factory; **choose one** (their prerequisites do not overlap):
+
+### Option A — container installation (Linux, Docker or Podman)
+
+Runs a guided script that builds a complete environment inside a container from your **local checkout**. On the host you only need `bash`, `git`, and Docker or Podman running — **Node 24, pnpm, `gh`, agent CLIs and Chromium are installed inside the image, not on your machine**. Run from inside the target project repository:
 
 ```sh
 bash /path/to/software-factory/scripts/setup-container.sh
 ```
 
-It asks for the engine (`docker`/`podman`) and agent provider (`opencode`, `claude_code`, `codex` or an OpenAI-compatible API via `openrouter`), builds from the **local checkout** (`container/Containerfile`, Node 24 + pnpm 12.30.1 + `gh` + Chromium + selected CLIs, no secrets in build args), creates an ignored `software-factory/` state directory in the target project, guides interactive logins into a persistent container `HOME` (`software-factory/home/`), and runs `factory onboard`. Host commands run through `./software-factory/bin/factory <command>`. See the [installation guide](docs/user/installation.md#quick-container-setup-docker-or-podman-linux) for details and non-interactive flags.
+The wizard asks for engine (`docker`/`podman`) and provider (`opencode`, `claude_code`, `codex` or OpenAI-compatible API via `openrouter`), creates a gitignored `software-factory/` state directory, guides interactive logins into the container `HOME` (`software-factory/home/`), and runs `factory onboard`. Host commands run through `./software-factory/bin/factory <command>`. See [Option A in the installation guide](docs/user/installation.md#option-a-container-installation-docker-or-podman-linux) for details.
 
-## Requirements (manual host installation)
+### Option B — native host installation (from zero)
 
-- Node.js 24 or newer
+To build and run the factory directly on your OS (no containers), you need these **host** prerequisites:
+
+- Node.js 24 or newer (verified active with `node --version` and `which node`)
 - pnpm 12.30.1 (available through Corepack or `npx pnpm@12.30.1`)
-- Git
+- Git with push access and configured `user.name`/`user.email`
+- `gh` logged in with repository write access and `project` scope (`gh auth refresh -s project` if missing)
+- An agent provider (`opencode`, Claude Code, Codex or an OpenRouter/OpenAI-compatible API)
 
-## Install and verify
+See [Option B in the installation guide](docs/user/installation.md#option-b-native-installation-from-zero-on-your-host) for the full steps.
+
+## Install and verify (Option B only: native host)
+
+In Option A the container image already runs this build during `podman build` / `docker build`. For Option B run on the host with Node 24 active:
 
 ```sh
 npx pnpm@12.30.1 install --frozen-lockfile
