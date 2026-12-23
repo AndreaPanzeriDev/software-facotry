@@ -1,0 +1,106 @@
+# Software Factory container image (local source build).
+# Build context: repository root of software-factory.
+# No credentials are passed as build arguments; logins happen at runtime in /state/home
+# and API keys are read from the runtime environment (`.env` via `--env-file`).
+FROM node:24-bookworm-slim
+
+ARG PNPM_VERSION=12.30.1
+ARG GH_VERSION=2.108.0
+ARG OPENCODE_VERSION=2.6.7
+ARG CLAUDE_CODE_VERSION=2.1.357
+ARG CODEX_VERSION=0.180.0
+ARG INSTALL_OPENCODE=true
+ARG INSTALL_CLAUDE_CODE=false
+ARG INSTALL_CODEX=false
+ARG HOST_UID=1000
+ARG HOST_GID=1000
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential \
+      ca-certificates \
+      chromium \
+      curl \
+      fonts-liberation \
+      fonts-noto-color-emoji \
+      git \
+      jq \
+      openssh-client \
+      procps \
+      python3 \
+      ripgrep \
+      xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+# GitHub CLI (pinned release tarball)
+RUN arch="$(dpkg --print-architecture)" && \
+    curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${arch}.tar.gz" -o /tmp/gh.tar.gz && \
+    tar -xzf /tmp/gh.tar.gz -C /tmp && \
+    cp "/tmp/gh_${GH_VERSION}_linux_${arch}/bin/gh" /usr/local/bin/gh && \
+    chmod 0755 /usr/local/bin/gh && \
+    rm -rf /tmp/gh.tar.gz "/tmp/gh_${GH_VERSION}_linux_${arch}" && \
+    gh --version
+
+# Agent CLIs (pinned versions, selected by the setup wizard)
+RUN npm install --global "pnpm@${PNPM_VERSION}" && npm cache clean --force
+
+RUN if [ "${INSTALL_OPENCODE}" = "true" ]; then \
+      mkdir -p /tmp/oc-home && \
+      curl -fsSL https://opencode.ai/v2/install -o /tmp/opencode-install.sh && \
+      HOME=/tmp/oc-home bash /tmp/opencode-install.sh --version "${OPENCODE_VERSION}" --no-modify-path && \
+      cp /tmp/oc-home/.opencode/bin/opencode /usr/local/bin/opencode && \
+      chmod 0755 /usr/local/bin/opencode && \
+      rm -rf /tmp/oc-home /tmp/opencode-install.sh; \
+    fi && \
+    if [ "${INSTALL_CLAUDE_CODE}" = "true" ]; then \
+      npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" && npm cache clean --force; \
+    fi && \
+    if [ "${INSTALL_CODEX}" = "true" ]; then \
+      npm install --global "@openai/codex@${CODEX_VERSION}" && npm cache clean --force; \
+    fi
+
+# Local factory source build with Node 24 (native modules built for Node 24 ABI)
+WORKDIR /opt/software-factory
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+
+COPY tsconfig.json tsconfig.build.json ./
+COPY schemas ./schemas
+COPY scripts ./scripts
+COPY src ./src
+COPY tests ./tests
+COPY skills ./skills
+
+RUN pnpm typecheck && \
+    pnpm build && \
+    chmod 0755 /opt/software-factory/dist/cli/main.js && \
+    ln -sf /opt/software-factory/dist/cli/main.js /usr/local/bin/factory
+
+# User matching the host UID/GID; HOME and FACTORY_HOME point at persistent bind mounts.
+RUN if getent passwd "${HOST_UID}" >/dev/null; then \
+      existing_user="$(getent passwd "${HOST_UID}" | cut -d: -f1)" && \
+      usermod -d /state/home -s /bin/bash "${existing_user}"; \
+    else \
+      groupadd -g "${HOST_GID}" factory 2>/dev/null || true; \
+      useradd -u "${HOST_UID}" -g "${HOST_GID}" -d /state/home -s /bin/bash factory; \
+    fi && \
+    mkdir -p /state/home /state/factory-home && \
+    chown -R "${HOST_UID}:${HOST_GID}" /state /opt/software-factory
+
+ENV HOME=/state/home \
+    XDG_CONFIG_HOME=/state/home/.config \
+    XDG_DATA_HOME=/state/home/.local/share \
+    GH_CONFIG_DIR=/state/home/.config/gh \
+    FACTORY_HOME=/state/factory-home \
+    CHROME_BIN=/usr/bin/chromium \
+    CHROMIUM_BIN=/usr/bin/chromium \
+    BROWSER=/usr/bin/chromium \
+    npm_config_update_notifier=false \
+    npm_config_fund=false
+
+USER ${HOST_UID}:${HOST_GID}
+WORKDIR /state
+CMD ["sleep", "infinity"]

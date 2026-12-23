@@ -5,10 +5,20 @@ Personal, provider-independent software factory with a deterministic TypeScript 
 The current milestone is **M5 — release, recovery and hardening**. It is intended for disposable test repositories, not for production use.
 
 - **[End-user guide](docs/user/usage.md)** — how to run work through the human gates, recover remote operations, use the worker and the dashboard.
-- **[Installation guide](docs/user/installation.md)** — prerequisites, build, project setup and provider profiles.
+- **[Installation guide](docs/user/installation.md)** — guided container setup (Docker/Podman), prerequisites, manual build, project setup and provider profiles.
 - The rest of this file is the technical overview and reference.
 
-## Requirements
+## Quick container setup (Docker or Podman, Linux)
+
+To avoid installing Node 24 and agent CLIs on the host, run the guided wizard from inside a target project repository:
+
+```sh
+bash /path/to/software-factory/scripts/setup-container.sh
+```
+
+It asks for the engine (`docker`/`podman`) and agent provider (`opencode`, `claude_code`, `codex` or an OpenAI-compatible API via `openrouter`), builds from the **local checkout** (`container/Containerfile`, Node 24 + pnpm 12.30.1 + `gh` + Chromium + selected CLIs, no secrets in build args), creates an ignored `software-factory/` state directory in the target project, guides interactive logins into a persistent container `HOME` (`software-factory/home/`), and runs `factory onboard`. Host commands run through `./software-factory/bin/factory <command>`. See the [installation guide](docs/user/installation.md#quick-container-setup-docker-or-podman-linux) for details and non-interactive flags.
+
+## Requirements (manual host installation)
 
 - Node.js 24 or newer
 - pnpm 12.30.1 (available through Corepack or `npx pnpm@12.30.1`)
@@ -77,6 +87,7 @@ After building, invoke `node dist/cli/main.js <command>` (or the installed `fact
 
 ```text
 doctor
+onboard [--yes] [--provider <opencode|claude_code|codex|openrouter>] [--model <model>] [--verify <command>...] [--dry-run]
 init --id <id> --name <name> --repository <owner/name> --github-project <number>
 setup --id <id> --name <name> --repository <owner/name> --github-project <number> [--verify <command>...]
 setup --show

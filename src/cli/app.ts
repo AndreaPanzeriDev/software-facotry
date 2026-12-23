@@ -4,7 +4,9 @@ import { Command } from "commander";
 import { FactoryError } from "../errors/factory-error.js";
 import { DEFAULT_PROJECT_CONFIG } from "../config/defaults.js";
 import { resolveProjectConfiguration } from "../config/load.js";
-import { inspectDocumentation, writeProjectConfiguration } from "../setup/index.js";
+import { inspectDocumentation, runOnboard, writeProjectConfiguration } from "../setup/index.js";
+import type { OnboardOptions } from "../setup/index.js";
+import type { ProviderKind } from "../setup/provider-bootstrap.js";
 import { ProjectService } from "../projects/index.js";
 import { StatsService } from "../stats/index.js";
 import { GhGitHubProvider } from "../adapters/github/index.js";
@@ -118,6 +120,85 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
       await resolveProjectConfiguration(config, undefined, { projectRoot: projectRoot(runtime) });
       await writeFile(path, `${JSON.stringify(config, null, 2)}\n`, "utf8");
       runtime.stdout(JSON.stringify({ created: path }));
+    });
+
+  program.command("onboard")
+    .description("Guided onboarding: Git branches, GitHub Project, provider profiles, verification and preview")
+    .option("--yes", "Non-interactive mode: accept defaults and confirmations")
+    .option("--id <id>", "Project identifier")
+    .option("--name <name>", "Project display name")
+    .option("--repository <owner/name>", "GitHub repository (defaults to origin remote)")
+    .option("--github-project <number>", "Existing open GitHub Project number", Number)
+    .option("--project-title <title>", "Title when creating a new GitHub Project")
+    .option("--production <branch>", "Production branch (defaults to repository default branch)")
+    .option("--test <branch>", "Test branch (created from production on origin if missing)", "test")
+    .option("--provider <provider>", "opencode | claude_code | codex | openrouter", "opencode")
+    .option("--model <model>", "Model for the main profile")
+    .option("--base-url <url>", "Base URL for OpenAI-compatible/OpenRouter API")
+    .option("--credential-env <name>", "Environment variable holding the API key for openrouter profiles")
+    .option("--mcp-config <path>", "MCP config file for Claude Code (enables its browser capability)")
+    .option("--browser-provider <provider>", "Provider for roles whose capabilities the main provider lacks")
+    .option("--browser-model <model>", "Model for the browser-capable fallback profile")
+    .option("--browser-base-url <url>", "Base URL for an openrouter browser fallback profile")
+    .option("--browser-credential-env <name>", "Environment variable for an openrouter browser fallback profile")
+    .option("--verify <command...>", "Verification command(s) validated on the baseline")
+    .option("--skip-verify-run", "Do not run verification commands during onboarding")
+    .option("--allow-failed-verify", "Allow verification commands that fail on the current baseline")
+    .option("--preview-adapter <adapter>", "manual | existing_command | storybook | docker_compose | kubernetes")
+    .option("--preview-url <url>", "Preview URL")
+    .option("--preview-command <arg...>", "Command for existing_command/storybook preview")
+    .option("--no-commit", "Do not commit and push .factory/project.json and .gitignore")
+    .option("--skip-provider-check", "Skip post-configuration provider health checks")
+    .option("--dry-run", "Detect and report the plan without mutating files, containers or GitHub")
+    .action(async (options) => {
+      const onboardOptions: OnboardOptions = {
+        projectRoot: projectRoot(runtime),
+        yes: Boolean(options.yes),
+        dryRun: Boolean(options.dryRun),
+        test: options.test as string,
+        provider: options.provider as ProviderKind,
+        ...(options.id ? { id: options.id as string } : {}),
+        ...(options.name ? { name: options.name as string } : {}),
+        ...(options.repository ? { repository: options.repository as string } : {}),
+        ...(options.githubProject ? { githubProject: options.githubProject as number } : {}),
+        ...(options.projectTitle ? { projectTitle: options.projectTitle as string } : {}),
+        ...(options.production ? { production: options.production as string } : {}),
+        ...(options.model ? { model: options.model as string } : {}),
+        ...(options.baseUrl ? { baseUrl: options.baseUrl as string } : {}),
+        ...(options.credentialEnv ? { credentialEnv: options.credentialEnv as string } : {}),
+        ...(options.mcpConfig ? { mcpConfig: options.mcpConfig as string } : {}),
+        ...(options.browserProvider ? { browserProvider: options.browserProvider as ProviderKind } : {}),
+        ...(options.browserModel ? { browserModel: options.browserModel as string } : {}),
+        ...(options.browserBaseUrl ? { browserBaseUrl: options.browserBaseUrl as string } : {}),
+        ...(options.browserCredentialEnv ? { browserCredentialEnv: options.browserCredentialEnv as string } : {}),
+        ...(options.verify ? { verify: options.verify as string[] } : {}),
+        ...(options.skipVerifyRun ? { skipVerifyRun: true } : {}),
+        ...(options.allowFailedVerify ? { allowFailedVerify: true } : {}),
+        ...(options.previewAdapter ? { previewAdapter: options.previewAdapter as NonNullable<OnboardOptions["previewAdapter"]> } : {}),
+        ...(options.previewUrl ? { previewUrl: options.previewUrl as string } : {}),
+        ...(options.previewCommand ? { previewCommand: options.previewCommand as string[] } : {}),
+        ...(options.commit === false ? { commit: false } : {}),
+        ...(options.skipProviderCheck ? { skipProviderCheck: true } : {}),
+      };
+      const result = await runOnboard(onboardOptions, { env: runtime.env });
+      if (result.status !== "dry_run") {
+        await withContext(runtime, async (context) => {
+          const loaded = await loadConfig(runtime);
+          const config = loaded.config;
+          new ProjectService(context.database).register({
+            id: config.project.id,
+            name: config.project.name,
+            repositoryOwner: config.project.repository.owner,
+            repositoryName: config.project.repository.name,
+            repositoryRemote: config.project.repository.remote,
+            githubProjectOwner: config.project.github_project.owner,
+            githubProjectNumber: config.project.github_project.number,
+            config,
+            configHash: loaded.configHash,
+          });
+        });
+      }
+      runtime.stdout(JSON.stringify(result));
     });
 
   program.command("setup")
@@ -296,9 +377,16 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
         return;
       }
       const health = [];
+      const byProfile = new Map<string, Awaited<ReturnType<ReturnType<ProviderRouter["route"]>["provider"]["healthCheck"]>>>();
       for (const route of routes) {
-        const result = await router.route(route.role).provider.healthCheck();
-        health.push({ role: route.role, provider: route.provider, model: route.model, status: result.status, checks: result.checks });
+        // Always resolve the role route (enforces independence gates), but health-check each profile once.
+        const provider = router.route(route.role).provider;
+        let result = byProfile.get(route.profile);
+        if (!result) {
+          result = await provider.healthCheck();
+          byProfile.set(route.profile, result);
+        }
+        health.push({ role: route.role, profile: route.profile, provider: route.provider, model: route.model, status: result.status, checks: result.checks });
       }
       runtime.stdout(JSON.stringify({ routes, health }));
     });
@@ -828,7 +916,8 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
     await program.parseAsync(["node", "factory", ...args]);
     return commandExitCode;
   } catch (error) {
-    if ((error as { code?: string }).code === "commander.helpDisplayed") return 0;
+    const commanderCode = (error as { code?: string }).code;
+    if (commanderCode === "commander.helpDisplayed" || commanderCode === "commander.version") return 0;
     const code = error instanceof FactoryError ? error.code : "cli_error";
     runtime.stderr(JSON.stringify({ error: code, message: error instanceof Error ? error.message : String(error) }));
     return 1;

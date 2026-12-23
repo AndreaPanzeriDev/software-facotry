@@ -57,7 +57,7 @@ function fail(code: string, message: string, details?: Record<string, unknown>):
   throw new FactoryError({ code, message, ...(details ? { details } : {}) });
 }
 
-function assertNoSecrets(value: unknown, path = "$"): void {
+export function assertNoSecrets(value: unknown, path = "$"): void {
   if (typeof value === "string") {
     if (/\b(?:sk|pk)-[A-Za-z0-9_-]{8,}\b|\bghp_[A-Za-z0-9_=-]{8,}\b|\bgithub_pat_[A-Za-z0-9_=-]{8,}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bBearer\s+[A-Za-z0-9._~+/=-]+/.test(value)) {
       fail("config_secret_detected", `Possible inline secret at ${path}`);

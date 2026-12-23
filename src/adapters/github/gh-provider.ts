@@ -180,8 +180,8 @@ export class GhGitHubProvider implements GitHubReader, GitHubWriter {
 
   private async projectItemsPage(projectNumber: number, after: string | null): Promise<{ items: ProjectItem[]; nextCursor: string | null }> {
     const query = after
-      ? "query($owner:String!,$number:Int!,$after:String!){repositoryOwner(login:$owner){projectV2(number:$number){items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{content{... on Issue{number}} fieldValueByName(name:\"Status\"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}"
-      : "query($owner:String!,$number:Int!){repositoryOwner(login:$owner){projectV2(number:$number){items(first:100){pageInfo{hasNextPage endCursor} nodes{content{... on Issue{number}} fieldValueByName(name:\"Status\"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}";
+      ? "query($owner:String!,$number:Int!,$after:String!){repositoryOwner(login:$owner){... on User { projectV2(number:$number){items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{content{... on Issue{number}} fieldValueByName(name:\"Status\"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}} ... on Organization { projectV2(number:$number){items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{content{... on Issue{number}} fieldValueByName(name:\"Status\"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}} }}"
+      : "query($owner:String!,$number:Int!){repositoryOwner(login:$owner){... on User { projectV2(number:$number){items(first:100){pageInfo{hasNextPage endCursor} nodes{content{... on Issue{number}} fieldValueByName(name:\"Status\"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}} ... on Organization { projectV2(number:$number){items(first:100){pageInfo{hasNextPage endCursor} nodes{content{... on Issue{number}} fieldValueByName(name:\"Status\"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}} }}";
     const variables: Record<string, unknown> = after
       ? { owner: this.options.owner, number: projectNumber, after }
       : { owner: this.options.owner, number: projectNumber };
@@ -354,7 +354,7 @@ export class GhGitHubProvider implements GitHubReader, GitHubWriter {
       const data = await this.graphql<{
         repositoryOwner: { projectV2: { id: string; fields: { nodes: Array<{ id: string; name: string; options?: Array<{ id: string; name: string }> }> } } } | null;
       }>(
-        "query($owner:String!,$number:Int!){repositoryOwner(login:$owner){projectV2(number:$number){id fields(first:50){nodes{... on ProjectV2SingleSelectField{id name options{id name}}}}}}}",
+        "query($owner:String!,$number:Int!){repositoryOwner(login:$owner){... on User { projectV2(number:$number){id fields(first:50){nodes{... on ProjectV2SingleSelectField{id name options{id name}}}}}} ... on Organization { projectV2(number:$number){id fields(first:50){nodes{... on ProjectV2SingleSelectField{id name options{id name}}}}}} }}",
         { owner: this.options.owner, number: this.options.projectNumber },
       );
       const project = data.repositoryOwner?.projectV2;

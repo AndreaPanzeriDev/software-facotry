@@ -27,7 +27,112 @@ The factory is personal and single-user. It listens only on `127.0.0.1` and assu
 the person running it is the only human actor. Use disposable repositories while you
 try it.
 
-## Install and verify the factory
+## Quick container setup (Docker or Podman, Linux)
+
+Instead of installing Node 24 and the agent CLIs on your host, you can build and run the
+factory in a container with one guided command. It builds from your **local source
+checkout** of `software-factory`, so the code inside the image is the branch you have
+checked out.
+
+Clone the factory repository once (you can keep this checkout anywhere), then run the
+wizard **inside the project repository** the factory will work on:
+
+```sh
+git clone https://github.com/AndreaPanzeriDev/software-facotry.git software-factory
+cd /path/to/your-project
+bash /path/to/software-factory/scripts/setup-container.sh
+```
+
+The wizard asks two main choices at the terminal:
+1. **Container engine:** `docker` or `podman`.
+2. **Agent provider:** OpenCode, Claude Code, Codex, or an OpenAI-compatible HTTP API
+   (OpenRouter profile with a custom `base_url` and API key in `.env`).
+
+If the chosen provider lacks a browser for the `docs_user` role (for example Codex or
+OpenRouter), it offers to route `docs_user` (and `docs_research` when needed) to an
+OpenCode profile and guide a separate `opencode auth login`.
+
+What it creates in `<project>/software-factory/` (a local directory, **not** a nested
+Git repository):
+
+```text
+software-factory/            # mode 700, added to .gitignore and verified with git check-ignore
+├── Containerfile            # copy of the Containerfile template used for the build
+├── .env                     # mode 600: API keys only, never used at image build time
+├── home/                    # persistent container HOME: gh/opencode/claude logins live here
+├── state/                   # persistent FACTORY_HOME (SQLite DB, logs, evidence)
+├── runtime.env              # non-secret runtime settings used by the wrapper
+└── bin/factory              # wrapper that runs factory CLI commands inside the container
+```
+
+It also gitignores `.factory/local.json`, `.factory/backups/`, `.factory/worktrees/` and
+`.factory/ui/` so local profiles, backups and worktrees do not pollute the target repo.
+`.factory/project.json` stays tracked: after confirmation `factory onboard` commits and
+pushes only `.factory/project.json` and `.gitignore` to the production branch, because
+feature worktrees are cut from production.
+
+How it runs:
+- The image is built locally from the factory checkout (`container/Containerfile`) with
+  Node 24, pnpm `12.30.1`, git, `gh`, Chromium (for browser documentation screenshots)
+  and the selected agent CLI(s), built with the host UID/GID so files are not owned by root.
+- Secrets are **never** passed as Docker/Podman build arguments. API keys come from `.env`
+  at runtime; OAuth/CLI logins (`gh auth login`, `gh auth refresh -s project`, OpenCode or
+  Claude Code login) run interactively inside the container and persist in `software-factory/home/`
+  without touching `~/.config/gh` on your host.
+- A background container stays alive (it is not `--rm` per command) and `./software-factory/bin/factory`
+  executes commands inside it with `docker exec` / `podman exec`. This keeps preview processes
+  started by the factory alive while a run waits at a human gate.
+- The project is bind-mounted at the **same absolute path** inside and outside the
+  container, so worktree paths match what you open in your IDE. On Podman the wizard uses
+  `--userns=keep-id`; on Linux it forwards `SSH_AUTH_SOCK` when an SSH agent is running.
+- No `docker.sock` is mounted by default, so `docker_compose` previews are not used from
+  this container. Default preview is auto-detected (`existing_command` or `storybook` with
+  `start_if_needed: true` when a dev script exists, otherwise `manual`).
+
+After container creation and logins, the wizard runs `factory onboard` inside the
+container. It detects origin, default production branch and verification command from
+the stack (and runs that verification on the current baseline — placeholders like
+`<comando-di-test>` are rejected), creates/pushes the `test` branch if missing, selects or
+creates an **open** GitHub Project under the repository owner and guarantees its `Status`
+single-select field has the `Backlog` option without deleting existing options. It writes
+`.factory/local.json` (`0600`, credential references only) and `.factory/project.json`,
+then runs provider health checks.
+
+Use the wrapper from the project root just like `factory`:
+
+```sh
+./software-factory/bin/factory status
+./software-factory/bin/factory work --issue 1 --authorize
+./software-factory/bin/factory work --run <run-id> --confirm-preview
+./software-factory/bin/factory approve-local --run <run-id> --actor <you>
+```
+
+Non-interactive or scripted usage and dry runs:
+
+```sh
+# Inspect the plan without writing files or touching containers (does not require podman installed)
+bash /path/to/software-factory/scripts/setup-container.sh --dry-run --yes --engine podman --provider opencode
+
+# Non-interactive (requires gh already logged in inside the container's home, or .env set; use --skip-onboard to prepare first)
+bash /path/to/software-factory/scripts/setup-container.sh --engine docker --provider opencode --model deepseek-v4.1-flash --yes
+
+# Prepare/build only, without running factory onboard (for example to log in first)
+bash /path/to/software-factory/scripts/setup-container.sh --engine docker --provider openrouter --model vendor/model \
+  --base-url https://openrouter.ai/api/v1 --browser-provider opencode --skip-onboard
+```
+
+Notes on non-interactive mode (`--yes`): interactive logins are skipped. Run once without
+`--yes` (or with `--skip-onboard` and log in via `docker exec -it ...` / `podman exec -it ...`)
+to persist `gh` and provider sessions into `software-factory/home/`. For API-key profiles
+put `KEY=value` in `software-factory/.env` before starting the container. If you edit `.env`
+later, rerun `setup-container.sh --skip-build` so the running container picks up the new
+environment.
+
+The dashboard command `factory ui serve` is not exposed through the container port mapping
+by default: it binds `127.0.0.1` inside the container. Use it from a host installation or
+on a host-network setup if you need the dashboard.
+
+## Install and verify the factory (manual host installation)
 
 Clone the factory repository and install its dependencies:
 
@@ -69,7 +174,14 @@ gh auth status
 
 ### 1. Write `.factory/project.json`
 
-The fastest way is `factory setup` from the project root. The defaults are production
+For guided setup on an interactive terminal (or `--yes` with flags), `factory onboard`
+goes further than `setup`: it checks `gh` auth and the `project` scope, verifies repository
+write permission and remote branches, creates/pushes the test branch if needed, selects
+or creates an open GitHub Project with a `Backlog` Status option, writes
+`.factory/local.json` and `.factory/project.json` with capability-aware provider profiles,
+gitignores local state, runs baseline verification and commits/pushes the shared config.
+
+The manual alternative is `factory setup` from the project root. Its defaults are production
 branch `master`, test branch `test`, a pull request toward `test`, preview adapter
 `manual`, and documentation under `docs/`.
 

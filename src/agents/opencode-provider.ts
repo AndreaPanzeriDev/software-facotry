@@ -78,8 +78,9 @@ export class OpenCodeProvider implements AgentProvider {
     this.controllers.set(task.attempt_id, controller);
     try {
       const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+      const modelArg = model.includes("/") ? model : `opencode-go/${model}`;
       const args = [
-        "run", "--format", "json", "--model", `opencode-go/${model}`,
+        "run", "--format", "json", "--model", modelArg,
         ...(this.options.agent ? ["--agent", this.options.agent] : []),
         "--title", `Factory ${task.run_id}`, "--archived", task.prompt ?? attemptPrompt(task),
       ];
