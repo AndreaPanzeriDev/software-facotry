@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PreviewKubernetesConfig",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["context", "namespace", "up_command"],
+  "properties": {
+    "context": { "type": "string", "minLength": 1 },
+    "namespace": { "type": "string", "minLength": 1 },
+    "up_command": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "down_command": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "reuse_instructions": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "start_timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 1800 }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "id": "antfu:vitest",
+  "repository": "https://github.com/antfu/skills",
+  "path": "skills/vitest",
+  "pinned_commit": "33347c73b1227a4e15ee653fc4d617ac2e820b86",
+  "track": "main",
+  "local_path": "skills/vendor/antfu/vitest",
+  "license": "MIT"
+}

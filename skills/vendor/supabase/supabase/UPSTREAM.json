@@ -1,0 +1,9 @@
+{
+  "id": "supabase:supabase",
+  "repository": "https://github.com/supabase/agent-skills",
+  "path": "skills/supabase",
+  "pinned_commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+  "track": "main",
+  "local_path": "skills/vendor/supabase/supabase",
+  "license": "MIT"
+}

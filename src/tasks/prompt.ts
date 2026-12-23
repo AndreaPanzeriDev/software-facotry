@@ -1,0 +1,91 @@
+import { resultSchemaContract } from "../contracts/role-schemas.js";
+
+export interface RolePromptInput {
+  title: string;
+  internal: { id: string; version: string; prompt: string };
+  vendored: Array<{ id: string; version: string; prompt: string }>;
+  constraints: string[];
+  outputContract: string;
+  /** The approved work item the role works on. Without it an agent cannot know what to do. */
+  workItem?: { issueNumber: number | null; title: string; body: string; acceptanceCriteria: string[] };
+  /** Factual context lines: workspace, SHAs, scratch directory, preview URL. */
+  context?: string[];
+  /** Schema file of the role result, injected verbatim so the agent sees the exact contract. */
+  resultSchemaFile?: string;
+}
+
+export interface ComposedPrompt {
+  prompt: string;
+  skills: string[];
+}
+
+/** The envelope every role must return. It mirrors `attempt-result.schema.json`, so a wrong shape is never a surprise. */
+export const ATTEMPT_ENVELOPE = [
+  "## Attempt envelope (every factory role)",
+  "",
+  "Return exactly one JSON object, without markdown and without commentary around it.",
+  "",
+  "Required top-level fields:",
+  "- schema_version: 1",
+  "- attempt_id: the id named in the output contract",
+  "- status: \"completed\" when you finished the role; any other value stops the run",
+  "- head_sha: the SHA named in the output contract",
+  "- summary: one short sentence",
+  "- artifacts: []",
+  "- checks: []",
+  "- findings: []",
+  "- uncertainties: list of non-empty strings, [] when you have none",
+  "- remaining_work: list of non-empty strings, [] when you have none",
+  "- result: the role-specific object described in the output contract",
+  "",
+  "Rules:",
+  "- `checks` and `findings` stay empty: the Core records them itself from your `result`. An entry with a different shape fails the whole attempt.",
+  "- `artifacts` stays empty unless the output contract asks for evidence. Each artifact needs id, type (test_log | screenshot | document | diagram | report | source | other), uri, sha256 (64 hexadecimal characters of the file), head_sha, media_type, privacy (local | review_required | publishable) and metadata (an object).",
+  "- No other top-level field is accepted.",
+  "- Put what you could not verify in `uncertainties` and what is left in `remaining_work`; never invent facts to fill them.",
+].join("\n");
+
+function workItemSection(workItem: RolePromptInput["workItem"]): string[] {
+  if (!workItem) return [];
+  const criteria = workItem.acceptanceCriteria.length > 0
+    ? workItem.acceptanceCriteria.map((criterion, index) => `${index + 1}. ${criterion}`)
+    : ["(none declared)"];
+  return [
+    "## Work item",
+    "",
+    `${workItem.issueNumber === null ? "Issue: (not published)" : `Issue #${workItem.issueNumber}`} — ${workItem.title}`,
+    "",
+    workItem.body.trim() || "(no description)",
+    "",
+    "### Acceptance criteria",
+    "",
+    ...criteria,
+    "",
+  ];
+}
+
+/** Builds the single instruction handed to a provider for one role. */
+export function composeRolePrompt(input: RolePromptInput): ComposedPrompt {
+  const sections: string[] = [`# ${input.title}`, ""];
+  sections.push(...workItemSection(input.workItem));
+  if (input.context && input.context.length > 0) {
+    sections.push("## Context", "", ...input.context.map((line) => `- ${line}`), "");
+  }
+  sections.push(
+    `## Role contract — ${input.internal.id} (${input.internal.version})`,
+    input.internal.prompt.trim(),
+  );
+  for (const skill of input.vendored) {
+    sections.push("", `## Method — ${skill.id} (${skill.version})`, skill.prompt.trim());
+  }
+  sections.push("", "## Constraints", ...input.constraints.map((constraint) => `- ${constraint}`));
+  sections.push("", "## Output contract", input.outputContract.trim());
+  if (input.resultSchemaFile) {
+    sections.push("", "## Result contract", ...resultSchemaContract(input.resultSchemaFile));
+  }
+  sections.push("", ATTEMPT_ENVELOPE);
+  return {
+    prompt: `${sections.join("\n")}\n`,
+    skills: input.vendored.map((skill) => skill.id),
+  };
+}

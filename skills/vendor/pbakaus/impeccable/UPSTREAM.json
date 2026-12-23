@@ -1,0 +1,10 @@
+{
+  "id": "pbakaus:impeccable",
+  "repository": "https://github.com/pbakaus/impeccable",
+  "path": ".agents/skills/impeccable",
+  "pinned_commit": "cd6468b3fa292d0c1625ebf275e0221d14858b77",
+  "track": "main",
+  "local_path": "skills/vendor/pbakaus/impeccable",
+  "license": "Apache-2.0",
+  "generated_from": "skill/"
+}

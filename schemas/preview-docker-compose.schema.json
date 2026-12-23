@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PreviewDockerComposeConfig",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["service"],
+  "properties": {
+    "service": { "type": "string", "minLength": 1 },
+    "compose_file": { "$ref": "common.schema.json#/$defs/repositoryPath" },
+    "project_name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$" },
+    "up_args": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "down_args": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "reuse_instructions": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "start_timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 1800 }
+  }
+}

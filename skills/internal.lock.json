@@ -1,0 +1,79 @@
+[
+  {
+    "id": "factory-build",
+    "path": "skills/factory-build/SKILL.md",
+    "version": "1.0.0",
+    "role": "build",
+    "sha256": "aba1fa874437a1086834c182da2090c789555a1c6e6e669fdbfc5979df26c3a7"
+  },
+  {
+    "id": "factory-docs-research",
+    "path": "skills/factory-docs-research/SKILL.md",
+    "version": "1.0.0",
+    "role": "docs_research",
+    "sha256": "b489d676f92ff312ec1352581146c70b08dce0255b1bfb67449df6c579676bf6"
+  },
+  {
+    "id": "factory-docs-review",
+    "path": "skills/factory-docs-review/SKILL.md",
+    "version": "1.0.0",
+    "role": "docs_review",
+    "sha256": "a428ca7cec7c17adb37158b66e0e152d23269dba96dba13b0ee6248bf55f4a98"
+  },
+  {
+    "id": "factory-docs-technical",
+    "path": "skills/factory-docs-technical/SKILL.md",
+    "version": "1.1.0",
+    "role": "docs_technical",
+    "sha256": "259a083a4ac541f6a941b20462709d994e8bd09773a5161cf9e7d8bbfee1c804"
+  },
+  {
+    "id": "factory-docs-user",
+    "path": "skills/factory-docs-user/SKILL.md",
+    "version": "1.0.0",
+    "role": "docs_user",
+    "sha256": "fa3649b36ec97b9e93451324d4fb0e893a03ab5a32cf553e4ef9a39fb6355aec"
+  },
+  {
+    "id": "factory-intake",
+    "path": "skills/factory-intake/SKILL.md",
+    "version": "1.0.0",
+    "role": "intake",
+    "sha256": "780632cb6fb2aa9013fd37f8dd1a3bd6eb3f40794250db29eec8221e4d96d820"
+  },
+  {
+    "id": "factory-plan",
+    "path": "skills/factory-plan/SKILL.md",
+    "version": "1.0.0",
+    "role": "plan",
+    "sha256": "39970a47e6156fbe0a212273b06d86a8afce2fbab6a18ff64725da3cafaf889a"
+  },
+  {
+    "id": "factory-qa",
+    "path": "skills/factory-qa/SKILL.md",
+    "version": "1.0.0",
+    "role": "qa",
+    "sha256": "719f8c40463fac8082859dd8d92b5a7a3dea578f41147bf6cc0b40e4034f802b"
+  },
+  {
+    "id": "factory-review",
+    "path": "skills/factory-review/SKILL.md",
+    "version": "1.0.0",
+    "role": "review",
+    "sha256": "f288a63a7bf467c8b948e7196d8200b45a8356d73abf33d4e9478c040d3f9d9f"
+  },
+  {
+    "id": "factory-security-review",
+    "path": "skills/factory-security-review/SKILL.md",
+    "version": "1.0.0",
+    "role": "security_review",
+    "sha256": "e56df90f578ab99d655e3581e07c97f6b4faac51e77f218ab599aa22eaed5d9b"
+  },
+  {
+    "id": "factory-ui",
+    "path": "skills/factory-ui/SKILL.md",
+    "version": "1.0.0",
+    "role": "ui",
+    "sha256": "d019bafaa45eb1d3b2beea60a3066515fa29b9b0bc82b48636a4a44b2284477d"
+  }
+]

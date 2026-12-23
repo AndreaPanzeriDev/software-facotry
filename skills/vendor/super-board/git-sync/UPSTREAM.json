@@ -1,0 +1,9 @@
+{
+  "id": "super-board:git-sync",
+  "repository": "https://github.com/EricTechPro/super-board",
+  "path": "skills/git-sync",
+  "pinned_commit": "d0b7d5a6850614ca809477c1af43d5d7da408726",
+  "track": "main",
+  "local_path": "skills/vendor/super-board/git-sync",
+  "license": "MIT"
+}

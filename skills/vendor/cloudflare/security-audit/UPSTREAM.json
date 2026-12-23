@@ -1,0 +1,9 @@
+{
+  "id": "cloudflare:security-audit",
+  "repository": "https://github.com/cloudflare/security-audit-skill",
+  "path": "skills/security-audit",
+  "pinned_commit": "ff8913ca900023b4b50b7d0db54fb9c321d7d29f",
+  "track": "main",
+  "local_path": "skills/vendor/cloudflare/security-audit",
+  "license": "MIT"
+}
