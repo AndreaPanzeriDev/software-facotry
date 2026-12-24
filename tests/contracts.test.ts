@@ -16,9 +16,20 @@ describe("operational contracts", () => {
   it.each(["completed", "partial", "changes_requested", "needs_input", "blocked", "failed"])
     ("accepts the attempt status %s", async (status) => {
       const validator = await SchemaValidator.create();
-      const result = { ...validAttemptResult, status };
+      const result = status === "needs_input"
+        ? { ...validAttemptResult, status, questions: [{ question: "Which format?", recommended_answer: "CSV" }] }
+        : { ...validAttemptResult, status };
       expect(validator.validate("attempt-result.schema.json", result)).toEqual(result);
     });
+
+  it("requires non-empty structured questions for needs_input", async () => {
+    const validator = await SchemaValidator.create();
+    expect(() => validator.validate("attempt-result.schema.json", { ...validAttemptResult, status: "needs_input" }))
+      .toThrowError(expect.objectContaining({ code: "contract_validation_failed" }));
+    expect(() => validator.validate("attempt-result.schema.json", {
+      ...validAttemptResult, status: "needs_input", questions: [],
+    })).toThrowError(expect.objectContaining({ code: "contract_validation_failed" }));
+  });
 
   it("validates local approval and operation context", async () => {
     const validator = await SchemaValidator.create();

@@ -3,6 +3,7 @@ import { GhGitHubProvider } from "../adapters/github/gh-provider.js";
 import { hashConfiguration } from "../config/hash.js";
 import { FactoryError } from "../errors/factory-error.js";
 import { ProjectService, PROJECT_STATUS, syncRunProjectStatus } from "../projects/index.js";
+import { QuestionService } from "../questions/index.js";
 import { runRemoteOperation } from "../remote/operations.js";
 import { executeWork, type WorkDependencies, type WorkResult } from "./work-command.js";
 import { loadConfig, type CliContext } from "./runtime.js";
@@ -105,8 +106,13 @@ export async function executeWorkerPass(context: CliContext, dependencies: Worke
   const processed: WorkerPassResult["processed"] = [];
   const skipped: WorkerPassResult["skipped"] = [];
 
+  const questions = new QuestionService(context.database, context.workflow);
+
   const recordResult = async (workItemId: string, issueNumber: number, result: WorkResult): Promise<void> => {
     const run = context.repository.getRun(result.runId);
+    const openRound = result.state === "waiting_input"
+      ? questions.repository.findOpenForRun(run.id)?.round ?? "open"
+      : "resolved";
     const commentLines = [
       `[factory] run \`${result.runId}\` is now in \`${result.state}\`.`,
       ...(result.failure ? [`Failure: \`${result.failure.code}\` — ${result.failure.message}`] : []),
@@ -115,10 +121,10 @@ export async function executeWorkerPass(context: CliContext, dependencies: Worke
       ...result.warnings.map((warning) => `Warning: ${warning}`),
     ];
     const commentId = await runRemoteOperation(context.repository, {
-      key: `worker:${result.runId}:status:${result.state}:${run.headSha ?? "no-head"}:${result.failure?.code ?? "ok"}`,
+      key: `worker:${result.runId}:status:${result.state}:${run.headSha ?? "no-head"}:${result.failure?.code ?? "ok"}:${openRound}`,
       type: "status_comment",
       runId: result.runId,
-      payload: { state: result.state, headSha: run.headSha, failure: result.failure?.code ?? null },
+      payload: { state: result.state, headSha: run.headSha, failure: result.failure?.code ?? null, round: openRound },
       ...(run.headSha ? { expectedHeadSha: run.headSha } : {}),
       execute: (operation) => github.addComment(issueNumber, commentLines.join("\n"), operation),
       reference: (comment) => String(comment.id),
@@ -157,6 +163,20 @@ export async function executeWorkerPass(context: CliContext, dependencies: Worke
         // The merge-completion failure is still reported in the pass result.
       }
       skipped.push({ issueNumber, code, message, ...(comment ? { comment } : {}) });
+    }
+  }
+
+  // Runs parked on a human question whose answers were submitted locally (UI or CLI).
+  for (const batch of questions.repository.listSubmittedRuns(projectId)) {
+    if (!batch.runId) continue;
+    const run = context.repository.getRun(batch.runId);
+    const workItemRow = context.database.prepare("SELECT github_issue_number FROM work_items WHERE id = ?").get(run.workItemId) as { github_issue_number?: number } | undefined;
+    if (!workItemRow?.github_issue_number) continue;
+    try {
+      const result = await executeWork(context, { runId: run.id }, workDependencies);
+      await recordResult(run.workItemId, Number(workItemRow.github_issue_number), result);
+    } catch (error) {
+      skipped.push({ issueNumber: Number(workItemRow.github_issue_number), code: errorCode(error), message: errorMessage(error) });
     }
   }
 

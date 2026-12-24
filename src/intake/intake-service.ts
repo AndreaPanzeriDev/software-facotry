@@ -7,6 +7,9 @@ import type { TaskEnvelope } from "../contracts/generated/task-envelope.js";
 import type { GitHubReader, GitHubWriter } from "../adapters/github/types.js";
 import type { WorkItemRecord, WorkRepository } from "../persistence/work.js";
 import { PROJECT_STATUS } from "../projects/project-status.js";
+import { InputRequestRepository } from "../persistence/input-requests.js";
+import { attemptPrompt } from "../agents/prompt.js";
+import { formatClarificationHistory, normalizeQuestionPrompts } from "../questions/index.js";
 import { runRemoteOperation } from "../remote/operations.js";
 import { SkillRegistry } from "../skills/registry.js";
 
@@ -73,6 +76,12 @@ export class IntakeService {
       inputs: { request: input.request },
       budget: { max_seconds: 300 },
     };
+    const inputRequests = new InputRequestRepository(this.repository.database);
+    const history = formatClarificationHistory(inputRequests.listAnsweredForIntake(workItem.id));
+    if (history) {
+      task.inputs = { ...task.inputs, clarifications: history };
+      task.prompt = `${task.prompt ?? attemptPrompt(task)}\n\n## Human answers to earlier clarification questions\n${history}\nDo not ask these again; incorporate the answers into your result.`;
+    }
 
     const attempt = await this.runner.execute({
       provider: input.provider,
@@ -87,7 +96,25 @@ export class IntakeService {
         details: { status: attempt.status, failure: attempt.failure_reason ?? null },
       });
     }
+    inputRequests.markSubmittedIntakeResumed(workItem.id);
     const result = attempt.result as IntakeResult;
+    if (result.outcome === "needs_input") {
+      const existing = inputRequests.findActiveForIntake(workItem.id);
+      if (!existing) {
+        inputRequests.create({
+          id: `input-${randomUUID()}`,
+          projectId: input.projectId,
+          runId: null,
+          workItemId: workItem.id,
+          role: "intake",
+          stage: "intake",
+          round: inputRequests.nextRoundForWorkItem(workItem.id),
+          questions: normalizeQuestionPrompts(result.open_questions.map((question) => ({ question }))),
+          context: result.rationale ?? attempt.summary,
+        });
+      }
+      return { workItem: this.repository.getWorkItem(workItem.id), result };
+    }
     if (result.outcome === "no_issue_needed") return { workItem, result };
 
     const updated = this.repository.updateDraft({

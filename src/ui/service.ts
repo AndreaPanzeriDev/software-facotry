@@ -47,6 +47,7 @@ export async function generateDashboard(input: GenerateDashboardInput): Promise<
       `Write only inside ${rootRelative}/.`,
       "No inline event handlers, no eval/new Function, no external URLs.",
       "Only call the documented Core API endpoints; ask the human actor id before approve-local.",
+      "Include <factory-questions-panel></factory-questions-panel> in the main layout for the Core questions inbox (do not re-implement its form logic).",
     ],
     outputContract: [
       "Return exactly one JSON object, without markdown or commentary.",
@@ -57,7 +58,8 @@ export async function generateDashboard(input: GenerateDashboardInput): Promise<
       `Dashboard directory: ${rootRelative}/ (absolute: ${absoluteRoot})`,
       `Requested theme: ${input.theme}`,
       ...(input.title ? [`Dashboard title: ${input.title}`] : []),
-      "Core API base URL is the page origin; endpoints: GET /api/health, GET /api/projects, GET /api/runs, GET /api/runs/{id}, GET /api/stats, POST /api/runs/{id}/actions/approve-local, POST /api/runs/{id}/actions/pause, POST /api/runs/{id}/actions/resume.",
+      "Core API base URL is the page origin; endpoints: GET /api/health, GET /api/projects, GET /api/runs, GET /api/runs/{id}, GET /api/stats, GET /api/questions, POST /api/runs/{id}/actions/approve-local, POST /api/runs/{id}/actions/answer, POST /api/runs/{id}/actions/pause, POST /api/runs/{id}/actions/resume.",
+      "The Core serves a guaranteed <factory-questions-panel> custom element at /ui/core/questions.js and injects it automatically if omitted; placing the tag inside your layout puts the questions inbox exactly where you design it.",
     ],
     resultSchemaFile: "ui-result.schema.json",
   });

@@ -1,6 +1,7 @@
 export * from "./adapters/github/index.js";
 export * from "./api/index.js";
 export * from "./agents/index.js";
+export * from "./analysis/index.js";
 export * from "./build/index.js";
 export * from "./gates/index.js";
 export * from "./git/index.js";
@@ -16,6 +17,7 @@ export * from "./integrations/sentry/index.js";
 export * from "./persistence/index.js";
 export * from "./planning/index.js";
 export * from "./projects/index.js";
+export * from "./questions/index.js";
 export * from "./qa/index.js";
 export * from "./review/index.js";
 export * from "./remote/index.js";

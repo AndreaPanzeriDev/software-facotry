@@ -1,6 +1,6 @@
 ---
 name: factory-ui
-version: 1.0.0
+version: 1.1.0
 description: Generate or refine a personal dashboard for the factory Core. The UI is optional and per-user; it reads the Core API on localhost and never changes state except through the exposed actions.
 ---
 
@@ -18,9 +18,16 @@ names (by default `.factory/ui`, which is per-user and never committed).
 - `GET /api/runs`
 - `GET /api/runs/{id}`
 - `GET /api/stats`
+- `GET /api/questions`
 - `POST /api/runs/{id}/actions/approve-local` with `{"actorId": "..."}`
+- `POST /api/runs/{id}/actions/answer` with `{"requestId": "...", "answers": [{"questionId": "...", "answer": "..."}]}`
 - `POST /api/runs/{id}/actions/pause`
 - `POST /api/runs/{id}/actions/resume`
+
+For human questions and answers, prefer placing `<factory-questions-panel></factory-questions-panel>`
+in your layout (the Core serves `/ui/core/questions.js` and injects both automatically if omitted).
+You may also call the two question endpoints directly, using `/api/questions` for the open inbox
+and `POST /api/runs/{id}/actions/answer` to submit one batch's answers.
 
 Any other path is refused by the Core and by `factory ui validate`.
 
@@ -42,7 +49,7 @@ Any other path is refused by the Core and by `factory ui validate`.
 - Use inline event handlers (`onclick=`), `eval`, `new Function`, or load anything from
   `http://` or `https://`.
 - Invent data. If the API does not return something, show that it is unavailable.
-- Hide a failed run, a blocker finding or a pending approval behind decoration.
+- Hide a failed run, a blocker finding, a pending approval or open human questions behind decoration.
 
 ## Method
 

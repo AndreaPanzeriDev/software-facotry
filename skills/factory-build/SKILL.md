@@ -1,6 +1,6 @@
 ---
 name: factory-build
-version: 1.0.0
+version: 1.1.0
 description: Implement one approved work item inside the assigned worktree, with the smallest safe change and the tests that prove it. The Core commits, pushes and changes run state; this role writes files and returns a structured result.
 ---
 
@@ -58,5 +58,8 @@ Return exactly one JSON object. In addition to the standard attempt fields
 
 One `acceptance_claims` entry per acceptance criterion. A claim is not a verification: QA
 checks every claim independently. Use `status: "partial"` and `remaining_work` when you
-could not finish, and `needs_input` when a decision is missing; never report success you
-did not observe.
+could not finish. Use `status: "needs_input"` only when a human decision is missing and
+look up facts yourself first: put the decisions in top-level `questions` (`question`, plus
+optional `context`, `recommended_answer`, `options`), omit `result`, and do not commit. The
+Core resumes this lane in the same worktree with the user's answers and prior context; keep
+partial uncommitted work useful for that continuation. Never report success you did not observe.

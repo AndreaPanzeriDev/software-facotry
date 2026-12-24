@@ -5,6 +5,8 @@ import { FactoryError } from "../errors/factory-error.js";
 import type { FactoryDatabase } from "../persistence/database.js";
 import { ProjectService } from "../projects/project-service.js";
 import { StatsService } from "../stats/stats-service.js";
+import { InputRequestRepository } from "../persistence/input-requests.js";
+import { DEFAULT_DASHBOARD_HTML, QUESTIONS_WIDGET_JS, QUESTIONS_WIDGET_ROUTE, injectQuestionsWidget } from "../ui/questions-widget.js";
 
 /** Endpoints a generated dashboard may call. Anything else is rejected by the UI guard. */
 export const CORE_API_ENDPOINTS = [
@@ -13,7 +15,9 @@ export const CORE_API_ENDPOINTS = [
   "GET /api/runs",
   "GET /api/runs/{id}",
   "GET /api/stats",
+  "GET /api/questions",
   "POST /api/runs/{id}/actions/approve-local",
+  "POST /api/runs/{id}/actions/answer",
   "POST /api/runs/{id}/actions/pause",
   "POST /api/runs/{id}/actions/resume",
 ] as const;
@@ -22,6 +26,31 @@ export interface CoreApiActions {
   approveLocal?(runId: string, actorId: string): Promise<unknown> | unknown;
   pause?(runId: string): Promise<unknown> | unknown;
   resume?(runId: string): Promise<unknown> | unknown;
+  answer?(runId: string, input: {
+    requestId: string;
+    answers: Array<{ questionId: string; answer: string }>;
+    actorId?: string;
+  }): Promise<unknown> | unknown;
+}
+
+function questionBatchView(batch: ReturnType<InputRequestRepository["get"]>) {
+  return {
+    id: batch.id,
+    projectId: batch.projectId,
+    runId: batch.runId,
+    workItemId: batch.workItemId,
+    role: batch.role,
+    stage: batch.stage,
+    round: batch.round,
+    status: batch.status,
+    questions: batch.questions,
+    answers: batch.answers,
+    context: batch.context,
+    actorId: batch.actorId,
+    createdAt: batch.createdAt,
+    answeredAt: batch.answeredAt,
+    resumedAt: batch.resumedAt,
+  };
 }
 
 export interface CoreApiOptions {
@@ -108,6 +137,20 @@ export function createCoreServer(options: CoreApiOptions): Server {
             send(res, 200, new StatsService(options.database).forProject(project));
             return;
           }
+          if (path === "/api/questions" && method === "GET") {
+            const project = url.searchParams.get("project") ?? options.projectId ?? null;
+            const inbox = new InputRequestRepository(options.database).listOpenInbox(project);
+            send(res, 200, {
+              canAnswer: Boolean(options.actions?.answer),
+              questions: inbox.map((view) => ({
+                ...questionBatchView(view),
+                issueNumber: view.issueNumber,
+                workItemTitle: view.workItemTitle,
+                runState: view.runState,
+              })),
+            });
+            return;
+          }
           const detail = /^\/api\/runs\/([^/]+)$/.exec(path);
           if (detail && method === "GET") {
             const row = options.database.prepare("SELECT * FROM runs WHERE id = ?").get(detail[1]) as Record<string, unknown> | undefined;
@@ -122,15 +165,46 @@ export function createCoreServer(options: CoreApiOptions): Server {
               evidence: options.database.prepare("SELECT id, type, uri, head_sha, privacy, created_at FROM evidence WHERE run_id = ? ORDER BY created_at").all(detail[1]),
               approvals: options.database.prepare("SELECT id, kind, head_sha, actor_id, decision, created_at FROM approvals WHERE run_id = ? ORDER BY created_at").all(detail[1]),
               events: options.database.prepare("SELECT id, event_type, from_state, to_state, created_at FROM run_events WHERE run_id = ? ORDER BY id DESC LIMIT 100").all(detail[1]),
+              questions: new InputRequestRepository(options.database).listForRun(detail[1]!).map(questionBatchView),
             });
             return;
           }
           const action = /^\/api\/runs\/([^/]+)\/actions\/([a-z-]+)$/.exec(path);
           if (action && method === "POST") {
-            const body = (await readBody(req, maxBodyBytes)) as { actorId?: string };
+            const body = (await readBody(req, maxBodyBytes)) as { actorId?: string; requestId?: string; answers?: unknown };
             const [runId, name] = [action[1]!, action[2]!];
             if (!options.database.prepare("SELECT 1 FROM runs WHERE id = ?").get(runId)) {
               send(res, 404, { error: "run_not_found" });
+              return;
+            }
+            if (name === "answer") {
+              if (!options.actions?.answer) {
+                send(res, 501, { error: "action_unavailable" });
+                return;
+              }
+              const answers = Array.isArray(body.answers) ? body.answers.map((entry) => {
+                const item = entry as { questionId?: unknown; answer?: unknown };
+                return {
+                  questionId: typeof item.questionId === "string" ? item.questionId : "",
+                  answer: typeof item.answer === "string" ? item.answer : "",
+                };
+              }) : [];
+              if (!body.requestId || answers.length === 0 || answers.some((entry) => !entry.questionId || !entry.answer.trim())) {
+                send(res, 400, { error: "question_answers_required", message: "requestId and non-empty answers for every question are required" });
+                return;
+              }
+              try {
+                const result = await options.actions.answer(runId, {
+                  requestId: body.requestId,
+                  answers,
+                  ...(typeof body.actorId === "string" ? { actorId: body.actorId } : {}),
+                });
+                send(res, 200, { result });
+              } catch (error) {
+                const code = error instanceof FactoryError ? error.code : "internal_error";
+                const status = code === "question_request_not_found" ? 404 : code === "question_request_not_open" ? 409 : 400;
+                send(res, status, { error: code, message: error instanceof Error ? error.message : String(error) });
+              }
               return;
             }
             const handlers: Record<string, ((id: string, actor: string) => Promise<unknown> | unknown) | undefined> = {
@@ -156,6 +230,28 @@ export function createCoreServer(options: CoreApiOptions): Server {
           return;
         }
 
+        if (path === QUESTIONS_WIDGET_ROUTE && method === "GET") {
+          res.writeHead(200, {
+            "content-type": "text/javascript; charset=utf-8",
+            "content-security-policy": "default-src 'self'",
+            "x-content-type-options": "nosniff",
+            "cache-control": "no-store",
+          });
+          res.end(QUESTIONS_WIDGET_JS);
+          return;
+        }
+
+        if (method === "GET" && (path === "/" || path === "/index.html") && !staticRoot) {
+          res.writeHead(200, {
+            "content-type": "text/html; charset=utf-8",
+            "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'",
+            "x-content-type-options": "nosniff",
+            "cache-control": "no-store",
+          });
+          res.end(injectQuestionsWidget(DEFAULT_DASHBOARD_HTML));
+          return;
+        }
+
         if (staticRoot && method === "GET" && (path === "/" || path === "/index.html" || path.startsWith("/ui/"))) {
           const relative = path === "/" || path === "/index.html" ? "index.html" : path.slice("/ui/".length);
           const target = resolve(join(staticRoot, normalize(relative)));
@@ -168,7 +264,8 @@ export function createCoreServer(options: CoreApiOptions): Server {
             send(res, 404, { error: "not_found" });
             return;
           }
-          const content = await readFile(target);
+          const raw = await readFile(target);
+          const content = target.endsWith(".html") ? Buffer.from(injectQuestionsWidget(raw.toString("utf8")), "utf8") : raw;
           res.writeHead(200, {
             "content-type": CONTENT_TYPES[extname(target).toLowerCase()] ?? "application/octet-stream",
             "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'",

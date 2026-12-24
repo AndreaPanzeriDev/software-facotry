@@ -6,3 +6,5 @@ export { RunRepository } from "./runs.js";
 export type { AttemptInput, CreateRunInput, ProjectInput, RunRecord, WorkItemInput } from "./runs.js";
 export { WorkRepository } from "./work.js";
 export type { Complexity, DraftWorkItemInput, PlanRecord, WorkItemKind, WorkItemRecord } from "./work.js";
+export { InputRequestRepository } from "./input-requests.js";
+export type { InputRequestRecord, InputRequestStatus, OpenInputRequestView, QuestionAnswer, QuestionItem } from "./input-requests.js";

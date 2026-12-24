@@ -12,7 +12,7 @@ describe("SQLite persistence", () => {
       }
       expect(harness.database.pragma("foreign_keys", { simple: true })).toBe(1);
       expect(harness.database.pragma("journal_mode", { simple: true })).toBe("wal");
-      expect(harness.database.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get()).toMatchObject({ count: 3 });
+      expect(harness.database.prepare("SELECT COUNT(*) AS count FROM schema_migrations").get()).toMatchObject({ count: 4 });
     } finally {
       await harness.cleanup();
     }

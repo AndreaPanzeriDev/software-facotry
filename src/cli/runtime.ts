@@ -13,6 +13,8 @@ export interface CliRuntime {
   stdout: (line: string) => void;
   stderr: (line: string) => void;
   fetch?: typeof fetch;
+  /** Optional cancellation signal used by tests embedding long-lived CLI commands. */
+  abortSignal?: AbortSignal;
 }
 
 export interface CliContext {
@@ -24,10 +26,12 @@ export interface CliContext {
   release: () => Promise<void>;
 }
 
-export async function openCliContext(runtime: CliRuntime): Promise<CliContext> {
+export async function openCliContext(runtime: CliRuntime, options: { lock?: boolean } = {}): Promise<CliContext> {
   const paths = await ensureFactoryHome(runtime.env);
   const lockPath = resolve(paths.root, "core.lock");
-  const lock = await acquireCoreLock(lockPath);
+  // Long-lived HTTP servers open without the exclusive Core lock; workers and run
+  // commands acquire it only for the duration of their pass/command.
+  const lock = options.lock === false ? null : await acquireCoreLock(lockPath);
   try {
     const database = openFactoryDatabase(paths.database);
     const repository = new RunRepository(database);
@@ -38,13 +42,17 @@ export async function openCliContext(runtime: CliRuntime): Promise<CliContext> {
       repository,
       workflow: new WorkflowService(repository),
       release: async () => {
-        await lock.close();
-        await rm(lockPath, { force: true });
+        if (lock) {
+          await lock.close();
+          await rm(lockPath, { force: true });
+        }
       },
     };
   } catch (error) {
-    await lock.close();
-    await rm(lockPath, { force: true });
+    if (lock) {
+      await lock.close();
+      await rm(lockPath, { force: true });
+    }
     throw error;
   }
 }

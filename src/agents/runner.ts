@@ -84,7 +84,7 @@ export class BaseAgentRunner {
         throw new FactoryError({ code: "attempt_id_mismatch", message: "Result attempt ID does not match the task" });
       }
       const roleSchema = this.roleResultSchemas[task.role];
-      if (roleSchema) {
+      if (roleSchema && result.status !== "needs_input") {
         if (!result.result) {
           throw new FactoryError({ code: "role_result_missing", message: `Role ${task.role} requires a structured result` });
         }

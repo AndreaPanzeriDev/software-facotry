@@ -104,7 +104,7 @@ describe("factory work", () => {
 
       expect(result).toMatchObject({ state: "local_approval", stop: "human_gate" });
       expect(result.failure).toBeUndefined();
-      expect(result.steps).toEqual(["build", "qa", "review", "preview", "documentation"]);
+      expect(result.steps).toEqual(["analysis", "build", "qa", "review", "preview", "documentation"]);
       expect(result.next).toContain("approve-local");
       expect(result.routes.map((route) => route.role)).toEqual([
         "build", "qa", "security_review", "review", "docs_user", "docs_technical", "docs_review",

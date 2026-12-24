@@ -1,10 +1,17 @@
 [
   {
+    "id": "factory-analysis",
+    "path": "skills/factory-analysis/SKILL.md",
+    "version": "1.0.0",
+    "role": "analysis",
+    "sha256": "25fdc32dab89f7a4de3e760be7bdea15278fc0b6a3076b3ef3cd5d01928b87e6"
+  },
+  {
     "id": "factory-build",
     "path": "skills/factory-build/SKILL.md",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "role": "build",
-    "sha256": "aba1fa874437a1086834c182da2090c789555a1c6e6e669fdbfc5979df26c3a7"
+    "sha256": "5d98b7a3c079e8095f72fd4d16b43dc95c31a2fe489e18905fe42c2629342a7f"
   },
   {
     "id": "factory-docs-research",
@@ -72,8 +79,8 @@
   {
     "id": "factory-ui",
     "path": "skills/factory-ui/SKILL.md",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "role": "ui",
-    "sha256": "d019bafaa45eb1d3b2beea60a3066515fa29b9b0bc82b48636a4a44b2284477d"
+    "sha256": "a19784c0fa8d888b69c4edf01f92eaf420a8ffc7fa844cc0343262ccd2bdc0d8"
   }
 ]

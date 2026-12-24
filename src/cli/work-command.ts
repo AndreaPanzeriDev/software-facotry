@@ -12,13 +12,16 @@ import { HumanGateService } from "../environments/human-gate-service.js";
 import { PreviewService } from "../environments/preview-service.js";
 import type { EnvironmentProvider } from "../environments/provider.js";
 import { FactoryError } from "../errors/factory-error.js";
+import { AnalysisService } from "../analysis/index.js";
+import { runRemoteOperation } from "../remote/operations.js";
 import { ReleaseService } from "../gates/release-service.js";
 import { DocumentationReviewGate } from "../gates/documentation-review-gate.js";
 import { RepositoryDocumentationGate } from "../gates/repository-documentation-gate.js";
 import type { DocumentationVerifier } from "../gates/documentation.js";
 import { VerificationRunner } from "../gates/verification.js";
 import { GitRepository } from "../git/git-repository.js";
-import { RunOrchestrator, type AdvanceError, type StopReason } from "../orchestrator/run-orchestrator.js";
+import { RunOrchestrator, type AdvanceError, type AdvanceResult, type StopReason } from "../orchestrator/run-orchestrator.js";
+import { QuestionService } from "../questions/index.js";
 import type { RunRecord } from "../persistence/runs.js";
 import { WorkRepository, type WorkItemRecord } from "../persistence/work.js";
 import { syncRunProjectStatus } from "../projects/index.js";
@@ -29,6 +32,7 @@ import { VendoredSkillRegistry } from "../skills/vendored-registry.js";
 import type { RunState } from "../workflow/states.js";
 import type { CliContext } from "./runtime.js";
 import { loadConfig, projectRoot } from "./runtime.js";
+import { createTerminalBatchPrompter, type BatchQuestionPrompter } from "./question-prompt.js";
 
 export interface WorkOptions {
   /** GitHub issue to work on: imports the work item and starts or resumes its run. */
@@ -44,6 +48,8 @@ export interface WorkOptions {
   confirmPreview?: boolean;
   actor?: string;
   maxSteps?: number;
+  /** Prompt for answers in the terminal when the run stops for questions. */
+  interactive?: boolean;
 }
 
 export interface WorkDependencies {
@@ -52,6 +58,8 @@ export interface WorkDependencies {
   environment?: EnvironmentProvider;
   /** When given, the documentation gate replaces the documentation roles. */
   documentationGate?: DocumentationVerifier;
+  /** Test/injected prompter for `interactive` mode. */
+  questionPrompter?: BatchQuestionPrompter;
 }
 
 export interface WorkResult {
@@ -167,6 +175,7 @@ export function nextAction(run: RunRecord): string | undefined {
     case "awaiting_master_merge":
       return `Merge ${run.masterPrUrl ?? "the production pull request"} into ${run.baseBranch}, then continue: factory work --run ${run.id}`;
     case "waiting_input":
+      return `Answer the questions locally (factory answer --run ${run.id}, or in the Factory UI), then the worker resumes it. Or continue now: factory work --run ${run.id} --interactive`;
     case "blocked":
     case "paused":
       return `Resolve the state and continue: factory work --run ${run.id}`;
@@ -261,6 +270,7 @@ export async function executeWork(
     ...(runtime.fetch ? { fetch: runtime.fetch } : {}),
   });
   const useDocumentationRoles = dependencies.documentationGate === undefined;
+  const analysisRoute = router.route("intake");
   const buildRoute = router.route("build");
   const qaRoute = router.route("qa");
   const securityRoute = router.route("security_review");
@@ -287,13 +297,23 @@ export async function executeWork(
     ? new DocumentationReviewGate(repository, fallbackDocumentationGate)
     : fallbackDocumentationGate);
   const release = new ReleaseService(repository, workflow, git, github, documentationGate, new VerificationRunner(resolve(paths.root, "artifacts")));
+  const questions = new QuestionService(database, workflow);
 
   const orchestrator = new RunOrchestrator(
     repository,
     work,
     workflow,
     git,
-    { build, qa: new QaService(repository, work, workflow, git), review: new ReviewService(repository, work, workflow, git), previews, gates, release },
+    {
+      build,
+      qa: new QaService(repository, work, workflow, git),
+      review: new ReviewService(repository, work, workflow, git),
+      previews,
+      gates,
+      release,
+      analysis: new AnalysisService(repository, work, workflow, git),
+      questions,
+    },
     {
       project: { id: config.project.id, name: config.project.name, repository: config.project.repository },
       providers: {
@@ -315,6 +335,11 @@ export async function executeWork(
         }),
       } : {}),
       maxAttemptsPerRole: config.execution.max_attempts_per_role,
+      maxQuestionRounds: config.execution.max_question_rounds ?? 12,
+      analysisProvider: {
+        provider: analysisRoute.provider,
+        ...(analysisRoute.model ? { model: analysisRoute.model } : {}),
+      },
       ...(options.maxSteps ? { maxSteps: options.maxSteps } : {}),
     },
   );
@@ -347,34 +372,98 @@ export async function executeWork(
     }
   }
 
-  const outcome = await orchestrator.advance(runId);
-
-  // The Core only observes the merge a human made on the production branch; it never merges.
+  const prompter = options.interactive ? (dependencies.questionPrompter ?? createTerminalBatchPrompter()) : undefined;
+  const maxRounds = config.execution.max_question_rounds ?? 12;
+  const maxIterations = prompter ? maxRounds + 2 : 3;
+  const steps: string[] = [];
+  let lastOutcome: AdvanceResult | undefined;
   let run = repository.getRun(runId);
-  if (run.state === "awaiting_master_merge" && run.masterPrNumber) {
-    const pullRequest = await github.getPullRequest(run.masterPrNumber);
-    if (pullRequest.state === "MERGED" && pullRequest.mergeCommitOid) {
-      await release.completeMaster({
-        runId,
-        productionBranch: config.branches.production,
-        mergeCommitSha: pullRequest.mergeCommitOid,
-        approvalId: `approval-master-${randomUUID()}`,
-        actorId: options.actor ?? "cli-user",
-      });
-      run = repository.getRun(runId);
+
+  for (let iteration = 0; iteration < maxIterations; iteration += 1) {
+    // Answers submitted from another process (UI / CLI) are consumed atomically here.
+    questions.resumeSubmittedRun(runId);
+    const outcome = await orchestrator.advance(runId);
+    lastOutcome = outcome;
+    steps.push(...outcome.steps);
+
+    // The Core only observes the merge a human made on the production branch; it never merges.
+    run = repository.getRun(runId);
+    if (run.state === "awaiting_master_merge" && run.masterPrNumber) {
+      const pullRequest = await github.getPullRequest(run.masterPrNumber);
+      if (pullRequest.state === "MERGED" && pullRequest.mergeCommitOid) {
+        await release.completeMaster({
+          runId,
+          productionBranch: config.branches.production,
+          mergeCommitSha: pullRequest.mergeCommitOid,
+          approvalId: `approval-master-${randomUUID()}`,
+          actorId: options.actor ?? "cli-user",
+        });
+        run = repository.getRun(runId);
+      }
+    }
+    if (run.state === "done") break;
+
+    if (run.state === "waiting_input") {
+      if (prompter) {
+        const batch = questions.repository.findOpenForRun(runId);
+        if (batch) {
+          const answers = await prompter(batch);
+          if (answers && answers.length > 0) {
+            try {
+              questions.submitAnswers({ requestId: batch.id, answers, actorId: options.actor ?? "cli-user" });
+              continue;
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              if (!warnings.includes(message)) warnings.push(message);
+            }
+          }
+          break;
+        }
+      }
+      if (questions.repository.findSubmittedForRun(runId)) continue;
+    }
+    break;
+  }
+
+  run = repository.getRun(runId);
+  await syncBoardStatus(run);
+
+  if (run.state === "waiting_input" && config.questions?.github_mirror) {
+    const openBatch = questions.repository.findOpenForRun(run.id);
+    if (openBatch && item.githubIssueNumber !== null) {
+      try {
+        const issueNumber = item.githubIssueNumber;
+        const questionLines = openBatch.questions.map((question, index) =>
+          `${index + 1}. **${question.id}** — ${question.question}${question.recommendedAnswer ? `\n   _Recommended:_ ${question.recommendedAnswer}` : ""}`);
+        await runRemoteOperation(repository, {
+          key: `${openBatch.id}:github-question-mirror`,
+          type: "question_mirror",
+          runId: run.id,
+          payload: { issueNumber, questionIds: openBatch.questions.map((question) => question.id) },
+          execute: (operation) => github.addComment(issueNumber, [
+            "[factory] Analysis needs your decisions. **Please answer locally, not on GitHub** — in the Factory UI (`factory ui serve`) or with:",
+            `factory answer --run ${run.id}`,
+            "",
+            ...questionLines,
+          ].join("\n"), operation),
+          reference: (comment) => String(comment.id),
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        warnings.push(`GitHub question mirror failed: ${message}`);
+      }
     }
   }
-  await syncBoardStatus(repository.getRun(runId));
 
   const next = nextAction(run);
   return {
     runId,
     workItemId: item.id,
     state: run.state,
-    stop: run.state === "done" ? "completed" : outcome.stop,
-    ...(outcome.detail ? { detail: outcome.detail } : {}),
-    ...(outcome.error ? { failure: outcome.error } : {}),
-    steps: outcome.steps,
+    stop: run.state === "done" ? "completed" : lastOutcome?.stop ?? "waiting",
+    ...(lastOutcome?.detail ? { detail: lastOutcome.detail } : {}),
+    ...(lastOutcome?.error ? { failure: lastOutcome.error } : {}),
+    steps,
     ...(next ? { next } : {}),
     routes,
     warnings,

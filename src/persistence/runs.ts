@@ -59,6 +59,8 @@ export interface RunRecord {
   masterPrNumber: number | null;
   masterPrUrl: string | null;
   mergeCommitSha: string | null;
+  analysisCompleted: boolean;
+  analysisBrief: string | null;
 }
 
 export interface AttemptInput {
@@ -98,6 +100,8 @@ function mapRun(row: Record<string, unknown>): RunRecord {
     masterPrNumber: row.master_pr_number ? Number(row.master_pr_number) : null,
     masterPrUrl: row.master_pr_url ? String(row.master_pr_url) : null,
     mergeCommitSha: row.merge_commit_sha ? String(row.merge_commit_sha) : null,
+    analysisCompleted: Number(row.analysis_completed ?? 0) === 1,
+    analysisBrief: row.analysis_brief ? String(row.analysis_brief) : null,
   };
 }
 
@@ -403,6 +407,18 @@ export class RunRepository extends RemoteOperationRepository {
     if (result.changes !== 1) {
       throw new FactoryError({ code: "finding_state_conflict", message: `Finding ${input.id} is not open` });
     }
+  }
+
+  /** Marks the pre-build analysis lane complete without changing the run state. */
+  completeAnalysis(runId: string, brief: string): RunRecord {
+    const timestamp = now();
+    const result = this.database.prepare(`UPDATE runs SET analysis_completed = 1, analysis_brief = ?, updated_at = ?
+      WHERE id = ? AND state = 'building'`).run(brief, timestamp, runId);
+    if (result.changes !== 1) {
+      throw new FactoryError({ code: "invalid_analysis_state", message: `Run ${runId} is not in building` });
+    }
+    this.appendEvent(runId, "ANALYSIS_COMPLETED", "building", { brief }, timestamp, "building");
+    return this.getRun(runId);
   }
 
   appendEvent(runId: string, eventType: string, toState: RunState, payload: unknown, timestamp = now(), fromState?: RunState): void {

@@ -13,6 +13,7 @@ import { runRemoteOperation } from "../remote/operations.js";
 import { SkillRegistry } from "../skills/registry.js";
 import { VendoredSkillRegistry } from "../skills/vendored-registry.js";
 import { buildTaskPackage } from "../tasks/task-package.js";
+import { QuestionService } from "../questions/index.js";
 import type { WorkflowService } from "../workflow/service.js";
 import { buildSkillsFor, composeBuildPrompt } from "./skill-composition.js";
 
@@ -38,6 +39,10 @@ const BUILD_CONSTRAINTS = [
   "Stay inside the assigned worktree.",
   "Do not weaken validation, security, accessibility or data protection.",
 ];
+
+export type BuildExecutionResult =
+  | { status: "completed"; result: AttemptResult; headSha: string; worktreePath: string }
+  | { status: "needs_input"; result: AttemptResult; questions: NonNullable<AttemptResult["questions"]>; remainingWork: string[]; headSha: string; worktreePath: string };
 
 export class BuildService {
   private readonly registry: SkillRegistry;
@@ -119,7 +124,7 @@ export class BuildService {
     project: TaskEnvelope["project"];
     model?: string;
     maxSeconds?: number;
-  }): Promise<{ result: AttemptResult; headSha: string; worktreePath: string }> {
+  }): Promise<BuildExecutionResult> {
     const run = this.repository.getRun(input.runId);
     if (run.state !== "building") {
       throw new FactoryError({ code: "invalid_build_state", message: `Cannot build from ${run.state}` });
@@ -129,6 +134,7 @@ export class BuildService {
     const skillIds = buildSkillsFor(workItem.kind);
     const taskId = `task-build-${randomUUID()}`;
     const attemptId = `attempt-build-${randomUUID()}`;
+    const clarifications = new QuestionService(this.repository.database, this.workflow).historyText(workItem.id, run.id);
 
     const composed = composeBuildPrompt({
       internal: {
@@ -150,8 +156,9 @@ export class BuildService {
         "Top-level fields: schema_version (1), attempt_id, status, head_sha, summary, artifacts, checks, findings, uncertainties, remaining_work, result.",
         "attempt_id must be " + attemptId + ".",
         `head_sha must be ${run.baseSha}: the worktree HEAD, because you do not create commits.`,
-        "result must contain implementation_summary, acceptance_claims (one entry per acceptance criterion) and decisions.",
+        "When status is completed, result must contain implementation_summary, acceptance_claims (one entry per acceptance criterion) and decisions.",
         "acceptance_claims array entries need criterion, implementation and evidence fields; decisions entries need question, choice, rationale and alternatives.",
+        "If a human decision is genuinely blocking, use status needs_input, put 1-8 decision objects in top-level questions ({question, context, recommended_answer, options}), and omit result; never commit.",
         "A claim is not a verification: QA checks every claim independently.",
       ].join("\n"),
       workItem: {
@@ -164,6 +171,9 @@ export class BuildService {
         `Workspace: ${worktreePath}`,
         `Base SHA (the worktree HEAD): ${run.baseSha}`,
         `Branch: ${run.baseBranch} is the base; your changes stay uncommitted in the worktree.`,
+        ...(run.analysisBrief ? [`Analysis brief from the clarification phase:\n${run.analysisBrief}`] : []),
+        ...(clarifications ? [`Human answers to clarification questions (apply these decisions):\n${clarifications}`] : []),
+        "If files from a previous uncommitted attempt are already present, inspect them and continue rather than discarding them.",
       ],
       resultSchemaFile: "build-result.schema.json",
     });
@@ -188,7 +198,11 @@ export class BuildService {
         budget: { max_seconds: input.maxSeconds ?? 1800 },
       }),
       prompt: composed.prompt,
-      inputs: { skills: composed.skills },
+      inputs: {
+        skills: composed.skills,
+        ...(run.analysisBrief ? { analysis_brief: run.analysisBrief } : {}),
+        ...(clarifications ? { clarifications } : {}),
+      },
     };
 
     const runner = new AgentRunner(this.repository, { roleResultSchemas: { build: "build-result.schema.json" } });
@@ -198,6 +212,24 @@ export class BuildService {
       ...(input.model ? { model: input.model } : {}),
       skillVersions: { ...this.registry.versions(), ...this.vendored.versions(skillIds) },
     });
+    if (attempt.status === "needs_input") {
+      const currentHead = await this.git.currentHead(worktreePath);
+      if (!this.allowAgentCommits && currentHead !== run.baseSha) {
+        throw new FactoryError({
+          code: "agent_committed_changes",
+          message: "The build role created commits while requesting input; only the Core may commit",
+          details: { expected: run.baseSha, actual: currentHead },
+        });
+      }
+      return {
+        status: "needs_input" as const,
+        result: attempt,
+        questions: attempt.questions ?? [],
+        remainingWork: attempt.remaining_work,
+        headSha: run.baseSha,
+        worktreePath,
+      };
+    }
     if (attempt.status !== "completed") {
       throw new FactoryError({
         code: "build_not_completed",
@@ -258,6 +290,6 @@ export class BuildService {
       reference: (pushed) => pushed,
     });
     this.workflow.dispatch("BUILD_COMPLETED", run.id, { headSha: commitSha });
-    return { result: attempt, headSha: commitSha, worktreePath };
+    return { status: "completed" as const, result: attempt, headSha: commitSha, worktreePath };
   }
 }

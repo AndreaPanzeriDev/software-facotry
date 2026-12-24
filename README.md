@@ -115,8 +115,10 @@ plan approve --plan <id>
 plan publish --plan <id> [--backlog-status <status>]
 research --question <question> [--work-item <id>]
 ready --work-item <id> | --issue <number>
-work --issue <number> [--title <title>] [--body <body>] [--accept <criterion>...] [--authorize]
-work --run <run-id> [--confirm-preview] [--actor <actor-id>] [--max-steps <number>]
+work --issue <number> [--title <title>] [--body <body>] [--accept <criterion>...] [--authorize] [--interactive]
+work --run <run-id> [--confirm-preview] [--interactive] [--actor <actor-id>] [--max-steps <number>]
+questions [--all]
+answer (--run <run-id> | --request <id>) [--answer <questionId=value>...] [--actor <id>] [--save-only]
 worker [--every <seconds>]
 remote-ops list [--run <run-id>]
 remote-ops reconcile [--run <run-id>] [--key <idempotencyKey>]
@@ -130,7 +132,7 @@ prune [--run <run-id>]
 docs bootstrap [--url <preview-url>] [--max-rounds <number>]
 ui generate --theme <theme> [--title <title>] [--root <dir>]
 ui validate [--root <dir>]
-ui serve [--root <dir>] [--port <number>] [--read-only]
+ui serve [--root <dir>] [--port <number>] [--read-only] [--no-worker] [--worker-every <seconds>]
 sentry connect [--organization <slug>] [--project <slug>] [--token-env <name>]
 sentry issues [--limit <number>] [--query <sentry-query>]
 ```
@@ -153,6 +155,8 @@ factory work --run run-42-…            # continue after a gate
 
 - `--issue` without complete explicit flags reads the issue from GitHub: title, body and the `- [ ] ...` acceptance checklist are the source of truth. Explicit `--title`/`--body`/`--accept` override it for offline or unpublished work; without criteria it fails with `work_item_criteria_missing`. `--authorize` is the explicit human decision that makes the work item Ready; without it the preflight fails.
 - `--run` continues a specific run and tells you the next human action in `next`.
+- **Pre-build analysis:** before code is committed, `building` runs `factory-analysis` (using the vendored `mattpocock:grilling` and `mattpocock:domain-modeling` skills plus repository/research tools). Facts are looked up by the agent; open human decisions are returned as structured `questions` with `status: "needs_input"`. The run then enters `waiting_input` with `resumeState: "building"` instead of failing, and its board card stays in `In Progress`. The same `needs_input` channel works later inside `build` too.
+- `factory work --interactive` asks the returned questions directly in the current terminal and continues in the same command after the answers.
 - `--confirm-preview` is the human decision that the environment now serves the worktree; the Core records the evidence and moves on. It is also accepted at `local_approval` to reconfirm the preview for the current HEAD; a documentation-only commit carries an existing preview confirmation forward because it does not change what was previewed.
 - `approve-local` stays a separate human command: `work` never approves on your behalf.
 - Hosted merges happen on GitHub, so the Core fetches the branch before acting on a merge it did not create: the test branch before confirming the test merge and before test verification, the production branch before the merge preview and before checking that a human merge is reachable. A merge it cannot see after fetching is refused (`test_merge_unverified`, `master_merge_unverified`), and an unreachable remote fails with retryable `remote_fetch_failed`; `git fetch` and `gh` calls time out after 120 seconds so a dead network fails instead of hanging the run.
@@ -170,6 +174,23 @@ Every mutation on GitHub is recorded in `remote_operations` and is never retried
 - `list [--run <id>]` shows each operation with its state, remote reference and last error;
 - `reconcile [--run <id>] [--key <key>]` searches GitHub for the hidden `factory-op:<key>` marker of each `in_flight`, `unknown` or `failed` operation, confirms it with its remote reference when found, and leaves it `unknown` when not found (never `confirmed` by guess);
 - `retry --key <key>` discards a known-`failed` operation so the next `work` run can plan and execute it again. `unknown` and `in_flight` operations must be reconciled first; confirmed operations are refused.
+
+## Human clarification questions (local-first)
+
+Questions asked by analysis, build or pre-run intake are answered **on your machine** by default; GitHub is never required. A run that asks questions during a run goes to `waiting_input` (keeping its board card in `In Progress`) and persists its question batch in SQLite (`input_requests`, migration 4). While parked, nothing is held in memory. On resume, the Core starts a new attempt in the **same worktree** with the analysis brief, every answered clarification round (`task.inputs.clarifications` and prompt context) and the existing uncommitted files, never letting the agent commit.
+
+Three local channels share the same batch ledger and can only close a batch once:
+
+1. **Factory UI (`factory ui serve`) — the primary inbox on your PC:**
+   - Serves `<factory-questions-panel>`, a **Core-owned Web Component** hosted at `/ui/core/questions.js` and injected into any dashboard page (even a custom theme that forgot it). If no `.factory/ui` was generated yet, `ui serve` serves a built-in minimal page containing the panel instead of failing.
+   - The panel shows an inbox of open batches, question context, recommended answers, clickable suggested options, a text input per question, validation and error states; submitted batches are consumed once (`409` on double-submit).
+   - By default `ui serve` also runs a **built-in worker loop** (in-process, disabled by `--read-only` or `--no-worker`; pause configurable with `--worker-every <seconds>`, default 30). Submitting answers through the UI **wakes that worker immediately**, so the agent resumes without a second terminal. Each worker pass acquires and releases `core.lock` only for the pass; the HTTP server itself holds no permanent Core lock (and `--read-only` never runs a worker).
+2. **CLI from your PC (`A` queue mode):**
+   - `factory questions [--all]` lists all currently open batches.
+   - `factory answer --run <id>` shows the batch in the terminal, collects answers and immediately resumes the run. `--answer q1="..." --answer q2="..."` answers non-interactively; `--save-only` only stores the answers so a worker resumes later. Use `--request <batch-id>` for batches from pre-run `factory intake` (their `next` output gives the `factory intake draft --work-item <id>` continuation command, which passes all answered rounds to the next intake attempt).
+3. **Interactive terminal (`B` inline mode):** `factory work ... --interactive` or `factory work --run <id> --interactive` stays open and prompts for answers right in the terminal whenever a batch arrives. If you abort with Ctrl+C, unanswered batches stay saved in SQLite and appear in the UI / `factory questions`.
+
+**GitHub mirror (opt-in):** in `.factory/project.json` set `"questions": { "github_mirror": true }` (default `false`). When enabled, the factory posts an idempotent issue comment listing the open questions and explicitly asking the user to answer locally via UI or `factory answer --run`. The board card stays in `In Progress`. The clarification round limit defaults to 12 and can be set with `execution.max_question_rounds` in `.factory/project.json`.
 
 ## Pre-run roles and scheduling
 
@@ -213,7 +234,8 @@ Exit code `0` means no upstream change, no local change and no conflict. Exit co
 
 Factory-owned skills live in `skills/factory-*/` and are versioned in `skills/internal.lock.json`:
 
-- `factory-intake` turns a request into a reviewable draft issue, or concludes that no issue is needed;
+- `factory-intake` turns a request into a reviewable draft issue, or concludes that no issue is needed (its `open_questions` are persisted in `input_requests` and answered via `factory answer --request`);
+- `factory-analysis` runs the read-only pre-build analysis/clarification lane with `grilling` and `domain-modeling`, returning structured `needs_input` questions or an `analysis-result` brief;
 - `factory-plan` produces a spec and an acyclic graph of vertical tickets;
 - `factory-docs-research` returns guidance linked to recorded sources and asks the user when documentation is missing;
 - `factory-build`, `factory-qa`, `factory-security-review`, `factory-review` and the three documentation roles are the contracts of the run lanes;
@@ -369,7 +391,7 @@ Every project is registered with its own configuration hash, and runs, attempts,
 - `factory status` and `factory stats` are scoped to the project of the current directory; `--all` aggregates every project;
 - `factory setup` registers the project it configures.
 
-`createCoreServer` exposes the same data as a local JSON API on `127.0.0.1` only: `GET /api/health`, `/api/projects`, `/api/runs`, `/api/runs/{id}`, `/api/stats`, and the actions `POST /api/runs/{id}/actions/{approve-local,pause,resume}`. A non-loopback client is refused, request bodies are size-limited and parsed as JSON, and an action that is not exposed answers `501` instead of doing something.
+`createCoreServer` exposes the same data as a local JSON API on `127.0.0.1` only: `GET /api/health`, `/api/projects`, `/api/runs`, `/api/runs/{id}` (including run question batches), `/api/stats`, `GET /api/questions` (open inbox plus `canAnswer`), and the actions `POST /api/runs/{id}/actions/{approve-local,answer,pause,resume}`. It also serves the Core questions widget at `GET /ui/core/questions.js` and injects `<factory-questions-panel>` into served HTML. A non-loopback client is refused, request bodies are size-limited and parsed as JSON, and an action that is not exposed answers `501` instead of doing something.
 
 ## Optional dashboard (M4)
 
@@ -377,8 +399,8 @@ The UI is optional and per-user. `/factory-ui` (internal skill `skills/factory-u
 
 - `factory ui generate --theme <theme>` runs the routed `ui` role with the internal skill, validates the result against the guard and reports the files and endpoints used;
 - `factory ui validate` refuses a dashboard that references the network, uses inline handlers or `eval`, ships an unsupported file type, exceeds the size limit or calls an endpoint outside the Core API;
-- `factory ui serve` serves the Core API and the validated dashboard on loopback, with the run actions unless `--read-only` is passed;
-- the theme is presentation only: it changes no data, no endpoint and no state.
+- `factory ui serve` serves the Core API and the validated dashboard on loopback — or a built-in fallback page with the questions inbox if no dashboard exists — with the run actions and a built-in worker loop unless `--read-only` is passed (`--no-worker` disables only the worker);
+- the theme is presentation only: it changes no data, no endpoint and no state; `<factory-questions-panel>` is Core-owned and injected even into custom themes.
 
 ## Sentry integration (M4)
 
