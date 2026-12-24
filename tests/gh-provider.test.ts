@@ -81,6 +81,9 @@ describe("GhGitHubProvider reads", () => {
     let page = 0;
     const { github } = provider((args) => {
       const query = queryOf(args);
+      if (query.includes("... on User { projectV2(number:$number){items") && !query.includes("... on Organization { projectV2(number:$number){items")) {
+        throw new Error("repositoryOwner projectV2 must use User/Organization fragments");
+      }
       if (query.includes("projectV2(number:$number){items")) {
         page += 1;
         return jsonReply({
@@ -188,6 +191,8 @@ describe("GhGitHubProvider writes", () => {
     const { gh, github } = provider((args) => {
       const query = queryOf(args);
       if (query.startsWith("query($owner:String!,$number:Int!){repositoryOwner")) {
+        expect(query).toContain("... on User { projectV2");
+        expect(query).toContain("... on Organization { projectV2");
         return jsonReply({
           data: {
             repositoryOwner: {

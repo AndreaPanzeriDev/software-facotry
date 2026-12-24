@@ -6,8 +6,11 @@ something fails. Installation and configuration are in
 [installation.md](installation.md).
 
 Throughout this guide `factory` means the compiled CLI entry point described in the
-installation guide. All commands run from the root of the project repository unless
-stated otherwise.
+installation guide. If you installed with **Option A (container)**, replace `factory`
+in every example below with `./software-factory/bin/factory` so commands run inside
+your project container (and run interactive `gh` or agent logins inside the container
+as described in the installation guide). All commands run from the root of the project
+repository unless stated otherwise.
 
 ## How a run moves
 

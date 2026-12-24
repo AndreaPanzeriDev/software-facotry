@@ -27,6 +27,19 @@ describe("OpenCodeProvider", () => {
     expect(args).toContain("opencode-go/kimi-k3.1-pro");
   });
 
+  it("passes fully qualified provider/model IDs without double prefixing", async () => {
+    let args: string[] = [];
+    const provider = new OpenCodeProvider({
+      model: "anthropic/claude-sonnet-4",
+      executor: async (received) => {
+        args = received;
+        return { stdout: streamFor(validAttemptResult as AttemptResult), stderr: "" };
+      },
+    });
+    await provider.execute(taskFor("build"), { signal: new AbortController().signal, onEvent: () => undefined });
+    expect(args[args.indexOf("--model") + 1]).toBe("anthropic/claude-sonnet-4");
+  });
+
   it("rejects output without a JSON object", async () => {
     const provider = new OpenCodeProvider({ executor: async () => ({ stdout: "not json", stderr: "" }) });
     await expect(provider.execute(taskFor("build"), { signal: new AbortController().signal, onEvent: () => undefined }))

@@ -5,16 +5,38 @@ Personal, provider-independent software factory with a deterministic TypeScript 
 The current milestone is **M5 — release, recovery and hardening**. It is intended for disposable test repositories, not for production use.
 
 - **[End-user guide](docs/user/usage.md)** — how to run work through the human gates, recover remote operations, use the worker and the dashboard.
-- **[Installation guide](docs/user/installation.md)** — prerequisites, build, project setup and provider profiles.
+- **[Installation guide](docs/user/installation.md)** — guided container setup (Docker/Podman), prerequisites, manual build, project setup and provider profiles.
 - The rest of this file is the technical overview and reference.
 
-## Requirements
+## Installation: two alternative paths
 
-- Node.js 24 or newer
+There are two ways to install the factory; **choose one** (their prerequisites do not overlap):
+
+### Option A — container installation (Linux, Docker or Podman)
+
+Runs a guided script that builds a complete environment inside a container from your **local checkout**. On the host you only need `bash`, `git`, and Docker or Podman running — **Node 24, pnpm, `gh`, agent CLIs and Chromium are installed inside the image, not on your machine**. Run from inside the target project repository:
+
+```sh
+bash /path/to/software-factory/scripts/setup-container.sh
+```
+
+The wizard asks for engine (`docker`/`podman`) and provider (`opencode`, `claude_code`, `codex` or OpenAI-compatible API via `openrouter`), creates a gitignored `software-factory/` state directory, guides interactive logins into the container `HOME` (`software-factory/home/`), and runs `factory onboard`. Host commands run through `./software-factory/bin/factory <command>`. See [Option A in the installation guide](docs/user/installation.md#option-a-container-installation-docker-or-podman-linux) for details.
+
+### Option B — native host installation (from zero)
+
+To build and run the factory directly on your OS (no containers), you need these **host** prerequisites:
+
+- Node.js 24 or newer (verified active with `node --version` and `which node`)
 - pnpm 12.30.1 (available through Corepack or `npx pnpm@12.30.1`)
-- Git
+- Git with push access and configured `user.name`/`user.email`
+- `gh` logged in with repository write access and `project` scope (`gh auth refresh -s project` if missing)
+- An agent provider (`opencode`, Claude Code, Codex or an OpenRouter/OpenAI-compatible API)
 
-## Install and verify
+See [Option B in the installation guide](docs/user/installation.md#option-b-native-installation-from-zero-on-your-host) for the full steps.
+
+## Install and verify (Option B only: native host)
+
+In Option A the container image already runs this build during `podman build` / `docker build`. For Option B run on the host with Node 24 active:
 
 ```sh
 npx pnpm@12.30.1 install --frozen-lockfile
@@ -77,6 +99,7 @@ After building, invoke `node dist/cli/main.js <command>` (or the installed `fact
 
 ```text
 doctor
+onboard [--yes] [--provider <opencode|claude_code|codex|openrouter>] [--model <model>] [--verify <command>...] [--dry-run]
 init --id <id> --name <name> --repository <owner/name> --github-project <number>
 setup --id <id> --name <name> --repository <owner/name> --github-project <number> [--verify <command>...]
 setup --show

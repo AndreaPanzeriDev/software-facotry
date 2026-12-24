@@ -38,6 +38,9 @@ export interface SetupAnswers {
     screenshotsPrivacy?: "local" | "review_required" | "publishable";
   };
   verification?: Array<{ id?: string; command: string; timeoutSeconds?: number }>;
+  defaultProfile?: string;
+  roles?: Record<string, { profile: string; independent_from?: string[] }>;
+  repositoryRemote?: string;
 }
 
 export interface SetupResult {
@@ -83,7 +86,7 @@ export async function writeProjectConfiguration(projectRoot: string, answers: Se
     project: {
       id: answers.id,
       name: answers.name,
-      repository: { owner, name, remote: `https://github.com/${owner}/${name}` },
+      repository: { owner, name, remote: answers.repositoryRemote ?? `https://github.com/${owner}/${name}` },
       github_project: { owner: answers.githubProjectOwner ?? owner, number: answers.githubProject },
     },
     branches: {
@@ -125,15 +128,23 @@ export async function writeProjectConfiguration(projectRoot: string, answers: Se
         privacy: documentation.screenshotsPrivacy ?? DEFAULT_PROJECT_CONFIG.documentation.screenshots.privacy,
       },
     },
-    providers: { default_profile: DEFAULT_PROJECT_CONFIG.providers.default_profile, roles: {} },
+    providers: {
+      default_profile: answers.defaultProfile ?? DEFAULT_PROJECT_CONFIG.providers.default_profile,
+      roles: answers.roles ?? {},
+    },
     integrations: {},
     execution: DEFAULT_PROJECT_CONFIG.execution,
   };
 
-  const resolved = await resolveProjectConfiguration(projectValue, undefined, { projectRoot });
-  await createEnvironment(resolved.config.preview);
-
   const directory = resolve(projectRoot, ".factory");
+  let localValue: unknown;
+  try {
+    localValue = JSON.parse(await readFile(resolve(directory, "local.json"), "utf8")) as unknown;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  const resolved = await resolveProjectConfiguration(projectValue, localValue, { projectRoot });
+  await createEnvironment(resolved.config.preview);
   const path = resolve(directory, "project.json");
   await mkdir(directory, { recursive: true });
   let backup: string | undefined;

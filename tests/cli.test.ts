@@ -44,6 +44,26 @@ async function initProject(harness: CliHarness): Promise<void> {
 }
 
 describe("factory CLI", () => {
+  it("exits cleanly on --version and --help", async () => {
+    const workspace = await createTestWorkspace();
+    try {
+      const output: string[] = [];
+      const errors: string[] = [];
+      const runtime = {
+        cwd: workspace.root,
+        env: { FACTORY_HOME: workspace.factoryHome },
+        stdout: (line: string) => output.push(line),
+        stderr: (line: string) => errors.push(line),
+      };
+      expect(await runCli(["--version"], runtime)).toBe(0);
+      expect(await runCli(["--help"], runtime)).toBe(0);
+      expect(errors).toEqual([]);
+      expect(output).toEqual([]);
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+
   it("initializes, checks and starts the local Core", async () => {
     const { workspace, harness } = await createCliHarness();
     try {
