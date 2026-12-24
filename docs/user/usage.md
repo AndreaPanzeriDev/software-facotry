@@ -64,6 +64,24 @@ production merge and moves merged cards to `Done`; it never merges a pull reques
 itself. Without the loop, explicit `factory work` commands still update the card
 status, but a manual drag to `Ready` is not observed until the next worker pass.
 
+### Existing Project, board or local configuration
+
+If you already have a GitHub Project with cards or an already configured repository,
+see [Existing project, existing board or existing local config](installation.md#existing-project-board-or-repository-configuration)
+in the installation guide for the full procedure. Key points:
+
+- Target the existing Project explicitly with `factory onboard --github-project <number>`;
+  do not rely on title matching in `--yes` mode. `factory setup --github-project <number>`
+  alone does **not** update board columns.
+- `onboard` rewrites local `.factory` files (and may commit/push with default flags) — use
+  `--no-commit --skip-verify-run` and review diffs, or rename/add/reorder the `Status` options
+  manually on GitHub if you only want to change the board.
+- Stop the worker loop during migration: cards in `Todo` become `Ready` under the same
+  option id and can start immediately if a worker is running.
+- The worker queues only from board `Ready` (not from old DB `ready_authorized_at` alone),
+  while `factory work --issue <n> --authorize` remains an explicit override that can start
+  a Backlog card directly.
+
 ## Prepare work
 
 ### Option A — existing GitHub issue with an acceptance checklist
