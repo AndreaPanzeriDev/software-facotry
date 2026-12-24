@@ -135,7 +135,9 @@ sentry connect [--organization <slug>] [--project <slug>] [--token-env <name>]
 sentry issues [--limit <number>] [--query <sentry-query>]
 ```
 
-`start` initializes the local Core and migrations; `worker` runs scheduling passes (`--every` repeats them) rather than a daemon. The `run` command is the deprecated M1 stub with deterministic stub skills; `work` is the command that drives a real run.
+`start` initializes the local Core and migrations; `worker` runs board-driven scheduling passes (`--every` repeats them) rather than a daemon. The `run` command is the deprecated M1 stub with deterministic stub skills; `work` is the command that drives a real run.
+
+The GitHub Project board has five canonical Status columns: `Backlog`, `Ready`, `In Progress`, `Pull Request`, `Done`. Onboarding renames the default `Todo` option to `Ready` (preserving its id) and adds `Pull Request` in order. Dragging a card to `Ready` is the explicit human authorization for `worker`; the card moves to `In Progress` when the run starts, `Pull Request` when the production PR is opened, and `Done` only after the production merge is verified. The temporary test-branch PR does not move the card.
 
 The default personal state directory is `~/.factory` (`%APPDATA%/Factory` on Windows). Tests always override it with an isolated temporary directory.
 
@@ -173,12 +175,12 @@ Every mutation on GitHub is recorded in `remote_operations` and is never retried
 
 The pre-run roles are available as commands, each routing its role like `work`:
 
-- `factory intake draft` turns a request into a reviewable draft work item; `factory intake approve` creates the GitHub issue only after explicit approval and puts it in the holding column;
-- `factory plan draft` stores a draft plan and its vertical tickets; `factory plan approve` and `factory plan publish` publish them in dependency order into the holding column, never authorizing Ready;
+- `factory intake draft` turns a request into a reviewable draft work item; `factory intake approve` creates the GitHub issue only after explicit approval and puts it in the `Backlog` column;
+- `factory plan draft` stores a draft plan and its vertical tickets; `factory plan approve` and `factory plan publish` publish them in dependency order into the `Backlog` column, never authorizing Ready;
 - `factory research` answers a documentation question and requires every cited source to be recorded;
-- `factory ready` (or `work --authorize`) is the explicit human authorization that makes a work item Ready.
+- `factory ready` (or `work --authorize`) is the explicit human authorization that makes a work item Ready; `factory ready` also moves the card to `Ready` when the issue exists.
 
-`factory worker` is one scheduling pass: it takes authorized Ready work items with no active run, up to `execution.max_concurrent_runs`, drives each through the deterministic lanes until the next human gate or failure, and **mirrors the outcome as an idempotent comment on the GitHub issue**. `--every <seconds>` repeats passes with a pause.
+`factory worker` is one scheduling pass driven by the board: it reads the GitHub Project items in `Ready`, imports missing work items from their issues, starts each run (up to `execution.max_concurrent_runs`) and immediately moves the card to `In Progress`. It also observes runs waiting at `awaiting_master_merge`: when a human merged the production PR, it verifies the merge and moves the card to `Done`. Every outcome is **mirrored as an idempotent comment on the GitHub issue**. Cards in `Backlog` are ignored, and a run that fails stays `In Progress` with a comment so a human can move the card back to `Ready` to retry. `--every <seconds>` repeats passes with a pause.
 
 `factory prune [--run <id>]` removes feature worktrees and role scratch directories of terminal runs (`done`, `cancelled`, `failed`); active runs and non-terminal worktrees are refused and never touched.
 
@@ -225,8 +227,8 @@ npx pnpm@12.30.1 check:internal-skills    # verify it is current
 Intake, planning and research run **before** any run exists, so they use project-scoped attempts (`project_attempts`) instead of run attempts. Their results are validated against role schemas (`schemas/intake-result.schema.json`, `plan-result.schema.json`, `research-result.schema.json`) and the Core applies every side effect:
 
 - a draft becomes a GitHub issue only after explicit approval, through an idempotent remote operation;
-- published tickets go to the holding column in dependency order and are never authorized as Ready;
-- `ready_authorized_at` is set only by an explicit human authorization;
+- published tickets go to the `Backlog` column in dependency order and are never authorized as Ready;
+- `ready_authorized_at` is set only by an explicit human authorization (running `factory ready`, `work --authorize`, or moving the card to `Ready` for the worker);
 - `runPreflight` is deterministic and blocks a run when the issue, acceptance criteria, authorization, blockers, active-run or verification configuration is missing.
 
 ## Build role

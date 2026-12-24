@@ -6,6 +6,7 @@ import type { GitHubReader, GitHubWriter } from "../adapters/github/types.js";
 import type { PlanResult, Ticket } from "../contracts/generated/plan-result.js";
 import type { TaskEnvelope } from "../contracts/generated/task-envelope.js";
 import type { PlanRecord, WorkRepository } from "../persistence/work.js";
+import { PROJECT_STATUS } from "../projects/project-status.js";
 import { runRemoteOperation } from "../remote/operations.js";
 import { SkillRegistry } from "../skills/registry.js";
 
@@ -134,7 +135,7 @@ export class PlanService {
     const order = this.topologicalOrder(tickets);
     const published = new Map<string, PublishedTicket>();
     const labels = input.labels ?? ["factory"];
-    const backlogStatus = input.backlogStatus ?? "Backlog";
+    const backlogStatus = input.backlogStatus ?? PROJECT_STATUS.backlog;
 
     for (const ticketId of order) {
       const ticket = byId.get(ticketId)!;

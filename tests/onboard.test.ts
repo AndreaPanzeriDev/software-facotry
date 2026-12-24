@@ -187,8 +187,31 @@ describe("runOnboard offline orchestration", () => {
       expect(result.status).toBe("configured");
       expect(result.branches).toEqual({ production: "master", test: "test", testCreated: true });
       expect(result.githubProject).toMatchObject({ owner: "test-owner", number: 42 });
-      expect(state.options.map((option) => option.name)).toEqual(expect.arrayContaining(["Todo", "Backlog"]));
-      expect(state.options.find((option) => option.name === "Todo")?.id).toBe("todo-id");
+      expect(state.options.map((option) => option.name)).toEqual([
+        "Backlog",
+        "Ready",
+        "In Progress",
+        "Pull Request",
+        "Done",
+      ]);
+      expect(state.options.find((option) => option.name === "Ready")?.id).toBe("todo-id");
+      expect(state.options.some((option) => option.name === "Todo")).toBe(false);
+      const statusUpdates = state.calls.filter((call) => call.command === "gh"
+        && call.args[0] === "api"
+        && call.args[1] === "graphql"
+        && (call.input ?? "").includes("updateProjectV2Field"));
+      expect(statusUpdates).toHaveLength(1);
+      const updateVariables = (JSON.parse(statusUpdates[0]!.input!) as {
+        variables: { options: Array<{ id?: string; name: string; color: string; description: string }> };
+      }).variables;
+      expect(updateVariables.options.map((option) => option.name)).toEqual([
+        "Backlog",
+        "Ready",
+        "In Progress",
+        "Pull Request",
+        "Done",
+      ]);
+      expect(updateVariables.options.find((option) => option.name === "Ready")?.id).toBe("todo-id");
 
       const localPath = resolve(root, ".factory/local.json");
       const localMode = (await stat(localPath)).mode & 0o777;
@@ -210,7 +233,12 @@ describe("runOnboard offline orchestration", () => {
       expect(await git(root, ["log", "-1", "--format=%s"])).toBe("chore: configure software factory");
       expect(await git(root, ["status", "--porcelain"])).toBe("");
 
-      // Idempotent rerun with the same Project number: no second project creation and no empty commit.
+      // Idempotent rerun with the same Project number: no second project creation,
+      // no second Status-options mutation and no empty commit.
+      const updatesBeforeRerun = state.calls.filter((call) => call.command === "gh"
+        && call.args[0] === "api"
+        && call.args[1] === "graphql"
+        && (call.input ?? "").includes("updateProjectV2Field")).length;
       const second = await runOnboard(
         { projectRoot: root, yes: true, githubProject: 42, skipProviderCheck: true, skipVerifyRun: true },
         { runner, env: { FACTORY_HOME: workspace.factoryHome } },
@@ -218,6 +246,10 @@ describe("runOnboard offline orchestration", () => {
       expect(second.commit.created).toBe(false);
       expect(second.commit.pushed).toBe(true);
       expect(state.createProjectCalls).toBe(0);
+      expect(state.calls.filter((call) => call.command === "gh"
+        && call.args[0] === "api"
+        && call.args[1] === "graphql"
+        && (call.input ?? "").includes("updateProjectV2Field")).length).toBe(updatesBeforeRerun);
     } finally {
       await workspace.cleanup();
     }

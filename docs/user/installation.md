@@ -12,14 +12,14 @@ try it.
 You can install Software Factory in **two different, alternative ways**. Choose **one**
 of the two paths below: the prerequisites are specific to each path, not cumulative.
 
-| | **Option A: container installation** | **Option B: native host installation (from zero)** |
-| --- | --- | --- |
-| How it works | A guided script builds a container image from a local checkout of the factory and runs everything inside that container. | You install the toolchain and dependencies directly on your OS and run `factory` natively. |
-| What you install on the host | **Only `bash`, `git`, and Docker or Podman** (running, with your user allowed to use it). Nothing else. | The full host prerequisites: Node.js 24+, pnpm 12.30.1, Git, `gh`, and your agent provider CLI (or API access). |
-| Where Node, pnpm, `gh`, agent CLIs and Chromium live | Already installed inside the container image. You do **not** install them on the host. | Installed on your host, under your normal user environment. |
-| Where logins and credentials live | Interactive logins run inside the container and are stored in `<project>/software-factory/home/`; API keys go in `<project>/software-factory/.env`. | Host `~/.config/gh`, the host agent CLI auth store, and `.factory/local.json` (credential references only). |
-| How you run `factory` afterwards | Through the generated wrapper: `./software-factory/bin/factory <command>` from the project root. | `factory` directly (via an alias/wrapper or `node /path/to/dist/cli/main.js <command>`). |
-| Platform and entry point | Linux, Docker or Podman — jump to [Option A](#option-a-container-installation-docker-or-podman-linux). | Any host OS with Node 24 — jump to [Option B](#option-b-native-installation-from-zero-on-your-host). |
+|                                                      | **Option A: container installation**                                                                                                                | **Option B: native host installation (from zero)**                                                              |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| How it works                                         | A guided script builds a container image from a local checkout of the factory and runs everything inside that container.                            | You install the toolchain and dependencies directly on your OS and run `factory` natively.                      |
+| What you install on the host                         | **Only `bash`, `git`, and Docker or Podman** (running, with your user allowed to use it). Nothing else.                                             | The full host prerequisites: Node.js 24+, pnpm 12.30.1, Git, `gh`, and your agent provider CLI (or API access). |
+| Where Node, pnpm, `gh`, agent CLIs and Chromium live | Already installed inside the container image. You do **not** install them on the host.                                                              | Installed on your host, under your normal user environment.                                                     |
+| Where logins and credentials live                    | Interactive logins run inside the container and are stored in `<project>/software-factory/home/`; API keys go in `<project>/software-factory/.env`. | Host `~/.config/gh`, the host agent CLI auth store, and `.factory/local.json` (credential references only).     |
+| How you run `factory` afterwards                     | Through the generated wrapper: `./software-factory/bin/factory <command>` from the project root.                                                    | `factory` directly (via an alias/wrapper or `node /path/to/dist/cli/main.js <command>`).                        |
+| Platform and entry point                             | Linux, Docker or Podman — jump to [Option A](#option-a-container-installation-docker-or-podman-linux).                                              | Any host OS with Node 24 — jump to [Option B](#option-b-native-installation-from-zero-on-your-host).            |
 
 If you choose **Option A**, skip the native prerequisites and the host build section of
 Option B entirely: Node 24 and pnpm listed there are **not** required on your machine.
@@ -47,7 +47,7 @@ Clone the factory repository once (you can keep this checkout anywhere), then ru
 wizard **inside the project repository** the factory will work on:
 
 ```sh
-git clone https://github.com/AndreaPanzeriDev/software-facotry.git software-factory
+git clone https://github.com/AndreaPanzeriDev/software-factory.git software-factory
 cd /path/to/your-project
 bash /path/to/software-factory/scripts/setup-container.sh
 ```
@@ -102,8 +102,11 @@ After container creation and logins, the wizard runs `factory onboard` inside th
 container. It detects origin, default production branch and verification command from
 the stack (and runs that verification on the current baseline — placeholders like
 `<comando-di-test>` are rejected), creates/pushes the `test` branch if missing, selects or
-creates an **open** GitHub Project under the repository owner and guarantees its `Status`
-single-select field has the `Backlog` option without deleting existing options. It writes
+creates an **open** GitHub Project under the repository owner and normalizes its
+`Status` single-select field to the five workflow columns in order — `Backlog`,
+`Ready`, `In Progress`, `Pull Request`, `Done` (renaming the default `Todo` option
+to `Ready` and preserving existing options/items). Re-running `factory onboard`
+applies the same idempotent update to an existing Project. It writes
 `.factory/local.json` (`0600`, credential references only) and `.factory/project.json`,
 then runs provider health checks.
 
@@ -233,7 +236,8 @@ gh auth status
 For guided setup on an interactive terminal (or `--yes` with flags), `factory onboard`
 goes further than `setup`: it checks `gh` auth and the `project` scope, verifies repository
 write permission and remote branches, creates/pushes the test branch if needed, selects
-or creates an open GitHub Project with a `Backlog` Status option, writes
+or creates an open GitHub Project with the `Backlog`, `Ready`, `In Progress`,
+`Pull Request` and `Done` Status columns, writes
 `.factory/local.json` and `.factory/project.json` with capability-aware provider profiles,
 gitignores local state, runs baseline verification and commits/pushes the shared config.
 
@@ -402,7 +406,8 @@ factory sentry issues --limit 25
 `connect` discovers organization and project when the token is unambiguous and
 writes the integration into `.factory/project.json` with a credential reference in
 `.factory/local.json`. `issues` imports eligible issues as **draft** work items; they
-still need human triage and Ready authorization. `factory setup` attempts the same
+still need human triage and Ready authorization (move the card to `Ready` or run
+`factory ready`). `factory setup` attempts the same
 auto-connect when the token is present.
 
 ### GitHub
