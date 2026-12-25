@@ -421,6 +421,13 @@ factory worker --every 60
 Stop it with Ctrl+C between passes. The pass holds the Core lock while running, so do
 not start another factory command simultaneously.
 
+If a crash, closed terminal or container restart interrupted a pass, nothing needs manual
+database repair: the next command that acquires `core.lock` marks leftover `running` or
+`queued` attempts as `failed` (`interrupted_process_exit`) and clears the run's active
+attempt before continuing. An attempt that could not start is discarded instead of
+leaving a queued row behind. Retry `factory work --run <run-id>` (or the next worker pass)
+to resume.
+
 ## Recovering remote operations
 
 Every mutation on GitHub (issue, comment, pull request, merge, push) is recorded in
@@ -561,8 +568,16 @@ details. This is not the same as `factory prune`.
 
 - **Run stopped at `failed`**: read `failure.code`, `failure.message` and `details`.
   `work` exits `1`; `remote-ops` helps with GitHub mutations; retry `work --run`.
+- **`attempt_already_active`**: a previous process was interrupted while an attempt was
+  running. The next command taking `core.lock` recovers the stale attempt automatically;
+  retry `work --run <run-id>` instead of fixing review findings.
 - **`provider_rate_limited`**: wait for the provider quota to return. Retries within
   the budget are automatic; the provider may report `retryAfterMs`.
+- **`provider_output_invalid` / slowed OpenCode lane**: the OpenCode adapter reads
+  the last complete attempt JSON across text parts and stops the CLI after its
+  terminal step, while role prompts ask agents to stop servers and browsers they
+  start. Rebuild the CLI to apply the fix; if a lane still fails, inspect the agent
+  output and retry.
 - **`provider_capability_missing`**: the chosen model lacks a role capability. For
   example `docs_user` needs `browser`, `docs_research` needs `web_search` or
   `web_fetch`. Pick a capable profile; for OpenCode declare capabilities honestly in
@@ -583,6 +598,11 @@ details. This is not the same as `factory prune`.
   repeat an unknown mutation blindly.
 - **`work_item_criteria_missing`**: add `- [ ] ...` items to the issue body or pass
   `--accept` flags; check headers and checklist syntax.
+- **Run stopped in `review`**: inspect the reason/findings in the JSON `detail` and `next`.
+  A `changes_requested` review with `blocker` or `should_fix` build/qa findings is routed
+  back to `building`/`qa` automatically; only human decisions, unassessed prior findings
+  or an `unverified` conclusion remain in `review`. Re-running `work --run` without fixing
+  the reported findings only re-reviews the same HEAD.
 - **`dashboard_invalid`**: the generated dashboard referenced the network, used inline
   handlers or `eval`, had an unsupported file or called an endpoint outside the Core
   API. Fix the files or regenerate with `ui generate`.
