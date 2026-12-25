@@ -21,6 +21,7 @@ import { GitRepository } from "../git/git-repository.js";
 import { RunOrchestrator, type AdvanceError, type StopReason } from "../orchestrator/run-orchestrator.js";
 import type { RunRecord } from "../persistence/runs.js";
 import { WorkRepository, type WorkItemRecord } from "../persistence/work.js";
+import { syncRunProjectStatus } from "../projects/index.js";
 import { QaService } from "../qa/qa-service.js";
 import { ReviewService } from "../review/review-service.js";
 import { SkillRegistry } from "../skills/registry.js";
@@ -63,6 +64,7 @@ export interface WorkResult {
   steps: string[];
   next?: string;
   routes: Array<{ role: string; profile: string; provider: string; model: string }>;
+  warnings: string[];
 }
 
 function registerProject(context: CliContext, config: ResolvedProjectConfig, configHash: string): void {
@@ -237,6 +239,21 @@ export async function executeWork(
     }
   }
 
+  const warnings: string[] = [];
+  const syncBoardStatus = async (current: RunRecord): Promise<void> => {
+    const synced = await syncRunProjectStatus({
+      repository,
+      github,
+      run: current,
+      issueNumber: item.githubIssueNumber,
+    });
+    if (synced.warning && !warnings.includes(synced.warning)) warnings.push(synced.warning);
+  };
+
+  // Mark the work as started before any long-running lane executes, so the board
+  // leaves Ready immediately and a manual worker pass can never pick it twice.
+  await syncBoardStatus(repository.getRun(runId));
+
   const router = new ProviderRouter(routingConfigFromProject(config), {
     env: runtime.env,
     credentials: config.credentials ?? {},
@@ -347,6 +364,7 @@ export async function executeWork(
       run = repository.getRun(runId);
     }
   }
+  await syncBoardStatus(repository.getRun(runId));
 
   const next = nextAction(run);
   return {
@@ -359,5 +377,6 @@ export async function executeWork(
     steps: outcome.steps,
     ...(next ? { next } : {}),
     routes,
+    warnings,
   };
 }

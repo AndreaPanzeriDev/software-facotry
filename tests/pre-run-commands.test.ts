@@ -94,7 +94,7 @@ describe("pre-run commands", () => {
         workItem: { id: expect.any(String), title: "Add CSV export", githubIssueNumber: null, readyAuthorizedAt: null },
       });
       const workItemId = draft.workItem.id;
-      expect((await executeReady(fixture.context, { workItemId })).readyAuthorizedAt).not.toBeNull();
+      expect((await executeReady(fixture.context, { workItemId }, fixture.dependencies)).readyAuthorizedAt).not.toBeNull();
 
       const approved = await executeIntakeApprove(fixture.context, { workItemId }, fixture.dependencies);
       expect(approved.githubIssueNumber).toBe(1);
@@ -102,6 +102,11 @@ describe("pre-run commands", () => {
       expect(fixture.github.calls.some((call) => call.method === "setProjectStatus")).toBe(true);
       const issue = await fixture.github.getIssue(1);
       expect(issue.body).toContain("The orders page offers a CSV download");
+      expect(await fixture.github.getProjectItems(1)).toEqual([{ issueNumber: 1, status: "Backlog" }]);
+
+      // An explicit CLI authorization also moves the card to the Ready column.
+      await executeReady(fixture.context, { workItemId }, fixture.dependencies);
+      expect(await fixture.github.getProjectItems(1)).toEqual([{ issueNumber: 1, status: "Ready" }]);
 
       const plan = await executePlanDraft(fixture.context, { request: "Ship CSV export" }, fixture.dependencies);
       expect(plan).toMatchObject({ status: "draft", projectId: "portal" });
@@ -128,9 +133,9 @@ describe("pre-run commands", () => {
   it("refuses Ready authorization without an argument and for an unknown work item", async () => {
     const fixture = await prepared();
     try {
-      expect(() => executeReady(fixture.context, {})).toThrowError(expect.objectContaining({ code: "ready_argument_missing" }));
-      expect(() => executeReady(fixture.context, { workItemId: "missing" }))
-        .toThrowError(expect.objectContaining({ code: "work_item_not_found" }));
+      await expect(executeReady(fixture.context, {})).rejects.toMatchObject({ code: "ready_argument_missing" });
+      await expect(executeReady(fixture.context, { workItemId: "missing" }))
+        .rejects.toMatchObject({ code: "work_item_not_found" });
     } finally {
       await fixture.release();
     }

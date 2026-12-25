@@ -12,14 +12,14 @@ try it.
 You can install Software Factory in **two different, alternative ways**. Choose **one**
 of the two paths below: the prerequisites are specific to each path, not cumulative.
 
-| | **Option A: container installation** | **Option B: native host installation (from zero)** |
-| --- | --- | --- |
-| How it works | A guided script builds a container image from a local checkout of the factory and runs everything inside that container. | You install the toolchain and dependencies directly on your OS and run `factory` natively. |
-| What you install on the host | **Only `bash`, `git`, and Docker or Podman** (running, with your user allowed to use it). Nothing else. | The full host prerequisites: Node.js 24+, pnpm 12.30.1, Git, `gh`, and your agent provider CLI (or API access). |
-| Where Node, pnpm, `gh`, agent CLIs and Chromium live | Already installed inside the container image. You do **not** install them on the host. | Installed on your host, under your normal user environment. |
-| Where logins and credentials live | Interactive logins run inside the container and are stored in `<project>/software-factory/home/`; API keys go in `<project>/software-factory/.env`. | Host `~/.config/gh`, the host agent CLI auth store, and `.factory/local.json` (credential references only). |
-| How you run `factory` afterwards | Through the generated wrapper: `./software-factory/bin/factory <command>` from the project root. | `factory` directly (via an alias/wrapper or `node /path/to/dist/cli/main.js <command>`). |
-| Platform and entry point | Linux, Docker or Podman — jump to [Option A](#option-a-container-installation-docker-or-podman-linux). | Any host OS with Node 24 — jump to [Option B](#option-b-native-installation-from-zero-on-your-host). |
+|                                                      | **Option A: container installation**                                                                                                                | **Option B: native host installation (from zero)**                                                              |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| How it works                                         | A guided script builds a container image from a local checkout of the factory and runs everything inside that container.                            | You install the toolchain and dependencies directly on your OS and run `factory` natively.                      |
+| What you install on the host                         | **Only `bash`, `git`, and Docker or Podman** (running, with your user allowed to use it). Nothing else.                                             | The full host prerequisites: Node.js 24+, pnpm 12.30.1, Git, `gh`, and your agent provider CLI (or API access). |
+| Where Node, pnpm, `gh`, agent CLIs and Chromium live | Already installed inside the container image. You do **not** install them on the host.                                                              | Installed on your host, under your normal user environment.                                                     |
+| Where logins and credentials live                    | Interactive logins run inside the container and are stored in `<project>/software-factory/home/`; API keys go in `<project>/software-factory/.env`. | Host `~/.config/gh`, the host agent CLI auth store, and `.factory/local.json` (credential references only).     |
+| How you run `factory` afterwards                     | Through the generated wrapper: `./software-factory/bin/factory <command>` from the project root.                                                    | `factory` directly (via an alias/wrapper or `node /path/to/dist/cli/main.js <command>`).                        |
+| Platform and entry point                             | Linux, Docker or Podman — jump to [Option A](#option-a-container-installation-docker-or-podman-linux).                                              | Any host OS with Node 24 — jump to [Option B](#option-b-native-installation-from-zero-on-your-host).            |
 
 If you choose **Option A**, skip the native prerequisites and the host build section of
 Option B entirely: Node 24 and pnpm listed there are **not** required on your machine.
@@ -47,7 +47,7 @@ Clone the factory repository once (you can keep this checkout anywhere), then ru
 wizard **inside the project repository** the factory will work on:
 
 ```sh
-git clone https://github.com/AndreaPanzeriDev/software-facotry.git software-factory
+git clone https://github.com/AndreaPanzeriDev/software-factory.git software-factory
 cd /path/to/your-project
 bash /path/to/software-factory/scripts/setup-container.sh
 ```
@@ -102,8 +102,11 @@ After container creation and logins, the wizard runs `factory onboard` inside th
 container. It detects origin, default production branch and verification command from
 the stack (and runs that verification on the current baseline — placeholders like
 `<comando-di-test>` are rejected), creates/pushes the `test` branch if missing, selects or
-creates an **open** GitHub Project under the repository owner and guarantees its `Status`
-single-select field has the `Backlog` option without deleting existing options. It writes
+creates an **open** GitHub Project under the repository owner and normalizes its
+`Status` single-select field to the five workflow columns in order — `Backlog`,
+`Ready`, `In Progress`, `Pull Request`, `Done` (renaming the default `Todo` option
+to `Ready` and preserving existing options/items). Re-running `factory onboard`
+applies the same idempotent update to an existing Project. It writes
 `.factory/local.json` (`0600`, credential references only) and `.factory/project.json`,
 then runs provider health checks.
 
@@ -201,6 +204,117 @@ Set `FACTORY_HOME` to isolate a test or use another location:
 export FACTORY_HOME=/path/to/isolated/factory-home
 ```
 
+<a id="existing-project-board-or-repository-configuration"></a>
+
+## Existing project, existing board or existing local config
+
+Three different things can already exist before you run setup. Treat them separately:
+
+1. **The repository** (already cloned, production/test branches or work already on it).
+2. **The local factory configuration** (`.factory/project.json` and `.factory/local.json`, and any runs/work items already in the local SQLite DB).
+3. **The GitHub Project board** (an open Project V2 under the repository owner, possibly with existing columns, cards and runs).
+
+### Choosing the existing GitHub Project (no duplicate board)
+
+`factory onboard` does not have a dedicated "board-only migration" command; it normalizes
+the Project `Status` field as part of a full onboarding pass.
+
+- With **`--github-project <number>`** (for example `--github-project 6`), `factory onboard`
+  updates **exactly that open Project number** (closed Projects are refused) and never
+  creates a new Project. This is the
+  recommended way to target an existing board.
+- Without `--github-project` in **interactive** mode, choose the existing Project from the
+  prompt list. Choosing *Create new Project* (or declining a prompt and re-creating) creates
+  another Project.
+- Without `--github-project` in **`--yes` (non-interactive)** mode, onboarding reuses an open
+  Project only if its title exactly matches `--project-title` or
+  `<project name> — Software Factory`; otherwise it creates a new one.
+- `factory setup --github-project <number>` only writes `.factory/project.json` and
+  registers it locally. **It does not read or update the GitHub Project's `Status` options.**
+  Using `setup` alone on an old board leaves `Todo` in place and the new status transitions
+  fail with `project_status_unknown` until the board has `Ready` and `Pull Request`.
+
+### What happens to existing cards and columns during `onboard`
+
+Onboarding normalizes the existing `Status` single-select options, preserving existing
+option IDs whenever possible:
+
+| Status before onboarding | After onboarding | What the worker does afterwards |
+| --- | --- | --- |
+| `Backlog` (or a new option added here) | `Backlog` | Ignored; stays in your refinement queue. |
+| `Todo` / `To Do` | Renamed to `Ready` **with the same option id** | **Cards that were in `Todo` move to `Ready` and become runnable by the worker.** Stop the worker before migrating and check this column afterwards. |
+| `Ready` | `Ready` | Runnable when a worker pass runs (open issues only). |
+| `In Progress` | `In Progress` | Not started again by the worker; an existing local run can only be continued with `factory work --run`. |
+| `Pull Request` | `Pull Request` | Not treated as a queue by the worker; updated by factory runs that are already in progress or when you continue them. |
+| `Done` | `Done` | Untouched. |
+| Custom option (for example `QA`, `Review`) | Preserved **after** `Done` | Items in it stay in that custom column and are ignored by the worker until moved to `Ready`. |
+| No status / status unset | No status | Ignored by the worker. |
+
+If a Project has no `Status` single-select field, onboarding stops with
+`project_status_field_missing`: add a `Status` field on GitHub or choose another Project.
+Custom options are never deleted by onboarding, so a board with extra custom columns will
+show the five canonical columns first and those extras after them.
+
+### Consequences for pre-existing work items and runs
+
+- **The board `Ready` column is now the worker's queue.** A card being `Backlog` (or any
+  non-`Ready` column) is not picked up merely because an old local DB record has
+  `ready_authorized_at` set. Conversely, moving a card into `Ready` authorizes it for the
+  worker even if it was never imported locally before.
+- **New imports from a card in `Ready` need an acceptance checklist** (`- [ ] ...`) in the
+  GitHub issue body. If the local work item already exists (for example from
+  `intake approve` or `plan publish`), the worker uses its stored criteria. If preflight or
+  import fails, the card stays in `Ready` with an idempotent explanatory comment.
+- **Active local runs are not duplicated.** If a card appears in `Ready` while its local
+  work item already has an active run, the worker skips starting a second run and syncs
+  the status from the run state.
+- **`factory work --issue <n> --authorize` is still an explicit override:** even if the card
+  sits in `Backlog`, it authorizes and starts the run immediately and moves the card to
+  `In Progress`. "Backlog is never picked up" applies to the worker's automatic pickup.
+- **Runs started before this workflow (or outside it)** are not automatically adopted just
+  because a card is in `In Progress` or `Pull Request`. Continue them with their local run
+  id (`factory work --run <run-id>`), or for an existing issue that has no local run use
+  `factory work --issue <n> --authorize`.
+
+### Safe procedure for an already configured repository
+
+1. **Stop `factory worker --every ...`** before touching the board, so no card that lands in
+   `Ready` is picked up mid-migration. Commit or stash unrelated repository changes so
+   the work tree is clean.
+2. Move to `Backlog` any existing `Todo` cards you do not want the factory to run.
+3. Decide how to update `Status`:
+   - **Via onboarding (also refreshes local config):** review `.factory/project.json` first,
+     because `onboard` rewrites it and can reset settings you do not pass as flags (such as
+     custom documentation paths, test integration mode, production branch, verification
+     commands or preview settings). Then run, from the project root:
+
+     ```sh
+     # Container installation (Option A)
+     ./software-factory/bin/factory onboard --github-project <number> --no-commit --skip-verify-run
+
+     # Native installation (Option B)
+     factory onboard --github-project <number> --no-commit --skip-verify-run
+     ```
+
+     These flags skip committing/pushing the config files and skip running baseline
+     verification, **but onboarding still switches to and pulls the production branch,
+     may create/push a missing `test` branch, runs provider health checks, and rewrites
+     `.factory/project.json`, `.factory/local.json` and `.gitignore` locally**. Review
+     the diff afterwards, and drop `--no-commit` (after checking) only if you want it to
+     commit and push `.factory/project.json` and `.gitignore` on the production branch.
+     Pass `--yes` for non-interactive mode (it auto-approves defaults such as creating a
+     missing `test` branch; dirty work trees can still fail). Also pass
+     `--github-project` explicitly (title matching is only the fallback) and repeat any
+     configuration flags you do not want reset to defaults. `--dry-run` does **not**
+     update the GitHub Project options.
+   - **Manual board-only update (touches no local files):** on GitHub rename `Todo` to `Ready`,
+     add `Pull Request` and reorder the `Status` options to `Backlog`, `Ready`, `In Progress`,
+     `Pull Request`, `Done` using those exact names. If `.factory/project.json` already points
+     to this Project number, nothing else needs to be rewritten locally.
+4. Check on GitHub that the five canonical names exist and inspect what is in `Ready`.
+5. Start the worker loop again: `./software-factory/bin/factory worker --every 60` for Option A
+   or `factory worker --every 60` for Option B.
+
 ## Project configuration reference
 
 > **Which path uses this section?**
@@ -233,7 +347,8 @@ gh auth status
 For guided setup on an interactive terminal (or `--yes` with flags), `factory onboard`
 goes further than `setup`: it checks `gh` auth and the `project` scope, verifies repository
 write permission and remote branches, creates/pushes the test branch if needed, selects
-or creates an open GitHub Project with a `Backlog` Status option, writes
+or creates an open GitHub Project with the `Backlog`, `Ready`, `In Progress`,
+`Pull Request` and `Done` Status columns, writes
 `.factory/local.json` and `.factory/project.json` with capability-aware provider profiles,
 gitignores local state, runs baseline verification and commits/pushes the shared config.
 
@@ -402,7 +517,8 @@ factory sentry issues --limit 25
 `connect` discovers organization and project when the token is unambiguous and
 writes the integration into `.factory/project.json` with a credential reference in
 `.factory/local.json`. `issues` imports eligible issues as **draft** work items; they
-still need human triage and Ready authorization. `factory setup` attempts the same
+still need human triage and Ready authorization (move the card to `Ready` or run
+`factory ready`). `factory setup` attempts the same
 auto-connect when the token is present.
 
 ### GitHub
@@ -449,6 +565,12 @@ and close the production pull request (with `./software-factory/bin/factory` ins
   capability honestly in the profile options.
 - `config_secret_field` / `config_secret_detected`: remove literal secrets or
   secret-named fields from configuration files and use credential references.
+- `project_status_unknown`: a canonical status (`Backlog`, `Ready`, `In Progress`,
+  `Pull Request`, `Done`) is missing or misnamed in the board's `Status` field. Re-run
+  `factory onboard --github-project <number>` or fix the names manually on GitHub; see
+  [Existing project, existing board or existing local config](#existing-project-board-or-repository-configuration).
+- `onboard_project_closed` / `project_status_field_missing`: reopen/choose an **open**
+  Project that has a `Status` single-select field.
 - `gh_not_installed` / `gh_command_failed`: install `gh`, run `gh auth status`, check
   network access. `gh` calls time out after 120 seconds.
 - `doctor` warns that documentation is incomplete: run `factory docs bootstrap` or add

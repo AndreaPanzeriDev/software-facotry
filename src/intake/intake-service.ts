@@ -6,6 +6,7 @@ import type { IntakeResult } from "../contracts/generated/intake-result.js";
 import type { TaskEnvelope } from "../contracts/generated/task-envelope.js";
 import type { GitHubReader, GitHubWriter } from "../adapters/github/types.js";
 import type { WorkItemRecord, WorkRepository } from "../persistence/work.js";
+import { PROJECT_STATUS } from "../projects/project-status.js";
 import { runRemoteOperation } from "../remote/operations.js";
 import { SkillRegistry } from "../skills/registry.js";
 
@@ -131,11 +132,12 @@ export class IntakeService {
       reference: (issue) => String(issue.number),
     }));
     const attached = this.repository.attachIssue({ id: workItem.id, issueNumber });
+    const backlogStatus = input.backlogStatus ?? PROJECT_STATUS.backlog;
     await runRemoteOperation(this.repository, {
       key: `intake:${workItem.id}:backlog`,
       type: "set_project_status",
-      payload: { issueNumber, status: input.backlogStatus ?? "Backlog" },
-      execute: (operation) => input.github.setProjectStatus({ issueNumber, status: input.backlogStatus ?? "Backlog" }, operation),
+      payload: { issueNumber, status: backlogStatus },
+      execute: (operation) => input.github.setProjectStatus({ issueNumber, status: backlogStatus }, operation),
       reference: () => String(issueNumber),
     });
     return attached;

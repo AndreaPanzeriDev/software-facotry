@@ -7,7 +7,7 @@ import { GitRepository } from "../git/git-repository.js";
 import { IntakeService } from "../intake/index.js";
 import { WorkRepository, type WorkItemRecord } from "../persistence/work.js";
 import { PlanService } from "../planning/index.js";
-import { ProjectService } from "../projects/index.js";
+import { ProjectService, PROJECT_STATUS, applyProjectStatus, readyStatusKey } from "../projects/index.js";
 import { ResearchService } from "../research/index.js";
 import type { CliContext, CliRuntime } from "./runtime.js";
 import { loadConfig, projectRoot } from "./runtime.js";
@@ -163,7 +163,11 @@ export async function executeResearch(
 }
 
 /** Explicit human authorization that makes a work item Ready. Never automatic. */
-export function executeReady(context: CliContext, input: { workItemId?: string; issue?: number }): WorkItemRecord {
+export async function executeReady(
+  context: CliContext,
+  input: { workItemId?: string; issue?: number },
+  dependencies: PreRunDependencies = {},
+): Promise<WorkItemRecord> {
   const work = new WorkRepository(context.database);
   let id = input.workItemId;
   if (!id) {
@@ -176,5 +180,19 @@ export function executeReady(context: CliContext, input: { workItemId?: string; 
     if (!row?.id) throw new FactoryError({ code: "work_item_not_found", message: `No work item for issue #${input.issue}` });
     id = row.id;
   }
-  return work.authorizeReady(id);
+  const existing = work.getWorkItem(id);
+  const prepared = existing.githubIssueNumber === null
+    ? undefined
+    : await prepare(context, context.runtime, dependencies);
+  const item = work.authorizeReady(id);
+  if (prepared && item.githubIssueNumber !== null && item.readyAuthorizedAt) {
+    await applyProjectStatus({
+      repository: context.repository,
+      github: prepared.github,
+      issueNumber: item.githubIssueNumber,
+      status: PROJECT_STATUS.ready,
+      key: readyStatusKey(item.id, item.readyAuthorizedAt),
+    });
+  }
+  return item;
 }

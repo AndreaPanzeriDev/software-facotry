@@ -1,4 +1,5 @@
 import { FactoryError } from "../errors/factory-error.js";
+import { PROJECT_STATUS, PROJECT_STATUS_ALIASES, PROJECT_STATUS_OPTIONS } from "../projects/project-status.js";
 import type { CommandRunner } from "./command-runner.js";
 
 export async function ghAuthScopes(runner: CommandRunner): Promise<{ loggedIn: boolean; scopes: string[]; hasProjectScope: boolean }> {
@@ -153,11 +154,17 @@ export function parseCreatedProjectNumber(stdout: string): number {
   return Number(urlMatch[1]);
 }
 
+interface StatusOptionInput {
+  id?: string;
+  name: string;
+  color: string;
+  description: string;
+}
+
 export async function ensureProjectStatusOptions(
   runner: CommandRunner,
   owner: string,
   number: number,
-  required: string[] = ["Backlog"],
 ): Promise<ProjectNode> {
   let project = await getProject(runner, owner, number);
   const statusField = project.fields.nodes.find((field) => field.name === "Status" && field.options);
@@ -167,23 +174,59 @@ export async function ensureProjectStatusOptions(
       message: `GitHub Project #${number} has no Status single-select field. Add a Status field on GitHub or choose another Project.`,
     });
   }
-  const existingNames = new Set(statusField.options.map((option) => option.name));
-  const missing = required.filter((name) => !existingNames.has(name));
-  if (missing.length === 0) return project;
 
-  const options = [
-    ...statusField.options.map((option) => ({
-      id: option.id,
-      name: option.name,
-      color: option.color,
-      description: option.description ?? "",
-    })),
-    ...missing.map((name) => ({ name, color: "GRAY", description: "" })),
-  ];
+  const existing = statusField.options.map((option) => ({
+    id: option.id,
+    name: option.name,
+    color: option.color,
+    description: option.description ?? "",
+  }));
+  const byName = new Map(existing.map((option) => [option.name, option]));
+  const consumed = new Set<string>();
+  const canonical: StatusOptionInput[] = [];
+  for (const desired of PROJECT_STATUS_OPTIONS) {
+    let current = byName.get(desired.name);
+    if (!current && desired.name === PROJECT_STATUS.ready) {
+      // The default GitHub template calls this column Todo: keep its id so
+      // existing cards move to Ready instead of losing their Status.
+      for (const [alias, target] of Object.entries(PROJECT_STATUS_ALIASES)) {
+        if (target !== desired.name) continue;
+        const candidate = byName.get(alias);
+        if (candidate) {
+          current = candidate;
+          consumed.add(candidate.name);
+          break;
+        }
+      }
+    }
+    if (current) consumed.add(current.name);
+    canonical.push({
+      ...(current ? { id: current.id } : {}),
+      name: desired.name,
+      color: desired.color,
+      description: desired.description,
+    });
+  }
+  // Never delete a custom option or its item assignments; place it after the
+  // canonical workflow columns instead.
+  const extras: StatusOptionInput[] = existing
+    .filter((option) => !consumed.has(option.name))
+    .map((option) => ({ id: option.id, name: option.name, color: option.color, description: option.description }));
+  const targetOptions: StatusOptionInput[] = [...canonical, ...extras];
+  const matches = existing.length === targetOptions.length
+    && existing.every((option, index) => {
+      const target = targetOptions[index]!;
+      return option.name === target.name
+        && option.color === target.color
+        && option.description === target.description
+        && (target.id === undefined || option.id === target.id);
+    });
+  if (matches) return project;
+
   await runGhGraphql(
     runner,
     "mutation($fieldId:ID!,$options:[ProjectV2SingleSelectFieldOptionInput!]!){updateProjectV2Field(input:{fieldId:$fieldId,singleSelectOptions:$options}){projectV2Field{... on ProjectV2SingleSelectField{id options{id name}}}}}",
-    { fieldId: statusField.id, options },
+    { fieldId: statusField.id, options: targetOptions },
   );
   project = await getProject(runner, owner, number);
   return project;

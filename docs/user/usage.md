@@ -36,6 +36,52 @@ Human gates:
 3. **Production merge** (`awaiting_master_merge`): you merge the production pull
    request on GitHub. The Core observes it and only then closes the run.
 
+## GitHub Project board
+
+The project board has five canonical `Status` columns, configured by `factory onboard`:
+
+| Column | Meaning |
+| --- | --- |
+| `Backlog` | Tasks you create and refine. The factory never picks them up while they stay here. |
+| `Ready` | Tasks the factory should pick up. Dragging a card here (or running `factory ready`) is the explicit human authorization. |
+| `In Progress` | Set automatically when the factory starts the run; the card stays here through preview and local approval. |
+| `Pull Request` | Set automatically when the production pull request is opened for the end user. The temporary PR toward `test` does not move the card. |
+| `Done` | Set only after the end user merges the production pull request and the Core verifies the merge. |
+
+Keep a worker loop running to make the board drive the factory:
+
+```sh
+factory worker --every 60
+```
+
+Each pass reads the cards in `Ready`, imports any missing issue (title, body and
+`- [ ]` acceptance checklist), starts the run and moves the card to `In Progress`.
+An item in `Ready` that cannot start (for example it lacks acceptance criteria) stays
+in `Ready` with an explanatory comment; fix it and the next pass picks it up. A failed
+run stays in `In Progress` with a failure comment: move the card back to `Ready` to
+retry (or to `Backlog` to refine it). The worker also observes runs waiting for the
+production merge and moves merged cards to `Done`; it never merges a pull request
+itself. Without the loop, explicit `factory work` commands still update the card
+status, but a manual drag to `Ready` is not observed until the next worker pass.
+
+### Existing Project, board or local configuration
+
+If you already have a GitHub Project with cards or an already configured repository,
+see [Existing project, existing board or existing local config](installation.md#existing-project-board-or-repository-configuration)
+in the installation guide for the full procedure. Key points:
+
+- Target the existing Project explicitly with `factory onboard --github-project <number>`;
+  do not rely on title matching in `--yes` mode. `factory setup --github-project <number>`
+  alone does **not** update board columns.
+- `onboard` rewrites local `.factory` files (and may commit/push with default flags) — use
+  `--no-commit --skip-verify-run` and review diffs, or rename/add/reorder the `Status` options
+  manually on GitHub if you only want to change the board.
+- Stop the worker loop during migration: cards in `Todo` become `Ready` under the same
+  option id and can start immediately if a worker is running.
+- The worker queues only from board `Ready` (not from old DB `ready_authorized_at` alone),
+  while `factory work --issue <n> --authorize` remains an explicit override that can start
+  a Backlog card directly.
+
 ## Prepare work
 
 ### Option A — existing GitHub issue with an acceptance checklist
@@ -84,14 +130,19 @@ it:
 factory intake approve --work-item <work-item-id> --backlog-status Backlog
 ```
 
-The issue is created on GitHub and placed in the holding column. Authorize Ready only
-when you really want a run:
+The issue is created on GitHub and placed in the `Backlog` column. When you are
+ready to have the factory work on it, move its card to `Ready` on the board (with the
+worker loop active) or run:
 
 ```sh
 factory ready --work-item <work-item-id>
 # or, after the local work item exists:
 factory ready --issue 42
 ```
+
+`factory ready` authorizes the item locally and moves its card to `Ready`. If you
+want to start a run immediately instead of waiting for the next worker pass, use
+`factory work --issue 42 --authorize`.
 
 ### Option C — plan a larger change into tickets
 
@@ -101,8 +152,9 @@ factory plan approve --plan <plan-id>
 factory plan publish --plan <plan-id>
 ```
 
-`publish` creates one GitHub issue per ticket in dependency order, in the holding
-column. It never authorizes Ready; authorize the tickets you want to run.
+`publish` creates one GitHub issue per ticket in dependency order, in the `Backlog`
+column. It never authorizes Ready; move the tickets you want to run to `Ready` (or
+run `factory ready` for them).
 
 ### Option D — research documentation
 
@@ -218,8 +270,8 @@ With `test_integration.mode: "pull_request"` (default) the Core:
 With `mode: "direct_merge"` the Core merges locally into `test`, pushes and verifies.
 The test branch is always reached before any production pull request.
 
-When the production pull request is ready, `work` stops at `awaiting_master_merge` and
-prints the PR URL in `next`.
+When the production pull request is ready, `work` stops at `awaiting_master_merge`,
+prints the PR URL in `next`, and moves the board card to `Pull Request`.
 
 ### Human gate 3 — merge production
 
@@ -232,8 +284,8 @@ factory work --run <run-id>
 
 The Core confirms the pull request is merged, fetches the production branch, verifies
 the merge commit is reachable from `origin/<production>`, records the approval and
-moves the run to `done`. If someone else pushed to production, the fetch and ancestry
-check still apply.
+moves the run and board card to `done` / `Done`. If someone else pushed to production,
+the fetch and ancestry check still apply.
 
 ## Running without supervision (`worker`)
 
@@ -243,10 +295,13 @@ One scheduling pass:
 factory worker
 ```
 
-It selects authorized Ready work items without an active run, up to
-`execution.max_concurrent_runs`, drives each until its next human gate or failure,
-and posts an idempotent status comment on the GitHub issue. It never approves local
-or merges production.
+It reads the GitHub Project cards in `Ready`, imports and authorizes their issues
+(up to `execution.max_concurrent_runs` new runs per pass), drives each until its next
+human gate or failure, and moves the card to `In Progress` as soon as the run starts.
+It also completes runs whose production pull request was merged, verifying the merge
+on the production branch and moving those cards to `Done`. Every outcome is posted
+as an idempotent status comment on the GitHub issue. It never approves local work and
+never merges a pull request.
 
 Repeat passes with a pause:
 
@@ -416,6 +471,8 @@ its branch on GitHub; prune only cleans local worktrees and scratch directories.
 - **Keychain credentials are not read yet.** Use environment-variable credentials
   (`type: "env"`).
 - **No daemon.** `worker` is a command you run or loop with `--every`; it is not a
-  background service.
+  background service. Board automation (`Ready` pickup and `Done` after a merge)
+  only happens while that loop is running; explicit `factory work` commands still
+  update the board without it.
 - **Disposable test repositories.** Treat this as a personal preview of the factory,
   not a production release system.

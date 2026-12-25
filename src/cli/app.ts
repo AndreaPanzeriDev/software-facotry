@@ -706,7 +706,7 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
     .description("Create the GitHub issue of a draft after explicit human approval")
     .requiredOption("--work-item <id>", "Draft work item id")
     .option("--label <label...>", "Issue labels")
-    .option("--backlog-status <status>", "Project status in the holding column", "Backlog")
+    .option("--backlog-status <status>", "Project status in the Backlog column", "Backlog")
     .action(async (options) => {
       await withContext(runtime, async (context) => {
         const workItem = await executeIntakeApprove(context, {
@@ -741,10 +741,10 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
       });
     });
   plan.command("publish")
-    .description("Publish an approved plan as GitHub issues in the holding column; never authorizes Ready")
+    .description("Publish an approved plan as GitHub issues in the Backlog column; never authorizes Ready")
     .requiredOption("--plan <id>", "Plan id")
     .option("--label <label...>", "Issue labels")
-    .option("--backlog-status <status>", "Project status in the holding column", "Backlog")
+    .option("--backlog-status <status>", "Project status in the Backlog column", "Backlog")
     .action(async (options) => {
       await withContext(runtime, async (context) => {
         const published = await executePlanPublish(context, {
@@ -771,12 +771,12 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
     });
 
   program.command("ready")
-    .description("Explicitly authorize a work item as Ready (human decision)")
+    .description("Explicitly authorize a work item as Ready and move its card to the Ready column")
     .option("--work-item <id>", "Work item id")
     .option("--issue <number>", "GitHub issue number", Number)
     .action(async (options) => {
       await withContext(runtime, async (context) => {
-        const workItem = executeReady(context, {
+        const workItem = await executeReady(context, {
           ...(options.workItem ? { workItemId: options.workItem as string } : {}),
           ...(options.issue === undefined ? {} : { issue: options.issue as number }),
         });
@@ -815,7 +815,7 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
     });
 
   program.command("worker")
-    .description("Schedule authorized ready work items without an active run, up to max_concurrent_runs; comments the outcome on GitHub")
+    .description("Pick Ready cards into In Progress, observe merged production PRs into Done; comments on GitHub")
     .option("--every <seconds>", "Keep running passes with this pause (default: one pass)", Number)
     .action(async (options) => {
       const pass = async (): Promise<WorkerPassResult> => {

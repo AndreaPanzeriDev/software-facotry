@@ -187,7 +187,10 @@ describe("GhGitHubProvider writes", () => {
     expect(await absent.github.reconcileOperation("missing")).toMatchObject({ state: "unknown" });
   });
 
-  it("sets the project status and caches the Status field lookup", async () => {
+  it("reuses the existing project item, sets the status and caches the Status field lookup", async () => {
+    let itemExists = false;
+    let itemStatus: string | null = null;
+    const statusByOption = new Map([["O1", "Backlog"], ["O2", "Ready"]]);
     const { gh, github } = provider((args) => {
       const query = queryOf(args);
       if (query.startsWith("query($owner:String!,$number:Int!){repositoryOwner")) {
@@ -201,8 +204,28 @@ describe("GhGitHubProvider writes", () => {
           },
         });
       }
-      if (query.includes("addProjectV2ItemById")) return jsonReply({ data: { addProjectV2ItemById: { item: { id: "I1" } } } });
-      if (query.includes("updateProjectV2ItemFieldValue")) return jsonReply({ data: { projectV2Item: { id: "I1" } } });
+      if (query.includes("node(id:$content)")) {
+        return jsonReply({
+          data: {
+            node: {
+              projectItems: {
+                nodes: itemExists
+                  ? [{ id: "I1", project: { id: "P1" }, fieldValueByName: itemStatus ? { name: itemStatus } : null }]
+                  : [],
+              },
+            },
+          },
+        });
+      }
+      if (query.includes("addProjectV2ItemById")) {
+        itemExists = true;
+        return jsonReply({ data: { addProjectV2ItemById: { item: { id: "I1" } } } });
+      }
+      if (query.includes("updateProjectV2ItemFieldValue")) {
+        const option = args.find((arg) => arg.startsWith("option="))?.slice("option=".length) ?? "";
+        itemStatus = statusByOption.get(option) ?? option;
+        return jsonReply({ data: { projectV2Item: { id: "I1" } } });
+      }
       if (args[0] === "api" && args[1]?.startsWith("repos/")) return jsonReply({ node_id: "N1" });
       return jsonReply({});
     });
@@ -210,7 +233,16 @@ describe("GhGitHubProvider writes", () => {
     const update = gh.calls.find((args) => queryOf(args).includes("updateProjectV2ItemFieldValue"))!;
     expect(update).toContain("option=O1");
     expect(update).toContain("field=F1");
+    expect(gh.calls.filter((args) => queryOf(args).includes("addProjectV2ItemById"))).toHaveLength(1);
+
     await github.setProjectStatus({ issueNumber: 9, status: "Ready" }, operation);
+    expect(gh.calls.filter((args) => queryOf(args).includes("addProjectV2ItemById"))).toHaveLength(1);
+    expect(gh.calls.filter((args) => queryOf(args).includes("updateProjectV2ItemFieldValue"))).toHaveLength(2);
+    expect(gh.calls.at(-1)).toContain("option=O2");
+
+    // Re-setting the current status is a no-op.
+    await github.setProjectStatus({ issueNumber: 9, status: "Ready" }, operation);
+    expect(gh.calls.filter((args) => queryOf(args).includes("updateProjectV2ItemFieldValue"))).toHaveLength(2);
     expect(gh.calls.filter((args) => queryOf(args).includes("fields(first:50)"))).toHaveLength(1);
     await expect(github.setProjectStatus({ issueNumber: 9, status: "Missing" }, operation)).rejects.toMatchObject({ code: "project_status_unknown" });
   });

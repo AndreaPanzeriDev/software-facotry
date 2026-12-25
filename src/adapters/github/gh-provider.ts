@@ -268,13 +268,25 @@ export class GhGitHubProvider implements GitHubReader, GitHubWriter {
       throw new FactoryError({ code: "project_status_unknown", message: `Status option not found: ${input.status}`, details: { available: [...project.options.keys()] } });
     }
     const { node_id: contentId } = await this.json<{ node_id: string }>(["api", `repos/${this.options.repository}/issues/${input.issueNumber}`]);
-    const added = await this.graphql<{ addProjectV2ItemById: { item: { id: string } } }>(
+    const existing = await this.graphql<{
+      node: {
+        projectItems?: {
+          nodes?: Array<{ id: string; project: { id: string }; fieldValueByName?: { name?: string } | null }>;
+        };
+      } | null;
+    }>(
+      "query($content:ID!){node(id:$content){... on Issue{projectItems(first:100){nodes{id project{id} fieldValueByName(name:\"Status\"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}",
+      { content: contentId },
+    );
+    const current = existing.node?.projectItems?.nodes?.find((item) => item.project.id === project.projectId);
+    if (current?.fieldValueByName?.name === input.status) return;
+    const itemId = current?.id ?? (await this.graphql<{ addProjectV2ItemById: { item: { id: string } } }>(
       "mutation($project:ID!,$content:ID!){addProjectV2ItemById(input:{projectId:$project,contentId:$content}){item{id}}}",
       { project: project.projectId, content: contentId },
-    );
+    )).addProjectV2ItemById.item.id;
     await this.graphql(
       "mutation($project:ID!,$item:ID!,$field:ID!,$option:String!){updateProjectV2ItemFieldValue(input:{projectId:$project,itemId:$item,fieldId:$field,value:{singleSelectOptionId:$option}}){projectV2Item{id}}}",
-      { project: project.projectId, item: added.addProjectV2ItemById.item.id, field: project.fieldId, option: optionId },
+      { project: project.projectId, item: itemId, field: project.fieldId, option: optionId },
     );
   }
 
