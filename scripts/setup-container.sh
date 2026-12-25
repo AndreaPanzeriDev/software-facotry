@@ -24,6 +24,7 @@ SKIP_BUILD=0
 SKIP_ONBOARD=0
 NO_LOGIN=0
 NO_COMMIT=0
+HOST_AUTH="auto"
 
 usage() {
   cat <<'EOF'
@@ -39,11 +40,13 @@ Options:
   --browser-model <model>        Model for the browser fallback profile
   --mcp-config <host-path>       MCP config file for Claude Code browser capability
   --factory-dir <path>           Local software-factory checkout (defaults to this script's repo)
-  --yes                          Non-interactive: no menus, no interactive logins (requires prior login or .env)
+  --yes                          Non-interactive: no menus, no interactive logins; imports available host auth
+  --use-host-auth                Import host gh/provider auth into the container when available (no prompt)
+  --no-host-auth                 Never import host auth; keep container authentication isolated (default: prompt)
   --dry-run                      Print planned actions without writing files or running containers
   --skip-build                   Reuse the existing image without rebuilding
   --skip-onboard                 Build/start the container and wrapper only (skip factory onboard)
-  --no-login                     Skip guided interactive logins
+  --no-login                     Skip auth setup (unless --use-host-auth is passed explicitly)
   --no-commit                    Pass --no-commit to factory onboard
   -h, --help                     Show this help
 EOF
@@ -67,6 +70,8 @@ while [ "$#" -gt 0 ]; do
     --skip-build) SKIP_BUILD=1; shift ;;
     --skip-onboard) SKIP_ONBOARD=1; shift ;;
     --no-login) NO_LOGIN=1; shift ;;
+    --use-host-auth) HOST_AUTH="import"; shift ;;
+    --no-host-auth) HOST_AUTH="off"; shift ;;
     --no-commit) NO_COMMIT=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -218,6 +223,7 @@ say "  Main provider:    $PROVIDER${MODEL:+ ($MODEL)}"
 if [ -n "$BROWSER_PROVIDER" ]; then say "  Browser profile:  $BROWSER_PROVIDER${BROWSER_MODEL:+ ($BROWSER_MODEL)}"; fi
 say "  Container:        $CONTAINER_NAME"
 say "  Image:            $IMAGE_NAME (local build from $FACTORY_DIR)"
+say "  Host auth:        $HOST_AUTH (auto | import | off)"
 
 if [ "$DRY_RUN" -eq 1 ]; then
   if ! command -v "$ENGINE" >/dev/null 2>&1; then
@@ -437,10 +443,182 @@ ct_exec_tty() {
   fi
 }
 
-# 8. Guided interactive logins (persisted in software-factory/home).
+container_gh_authenticated() {
+  "$ENGINE" exec "$CONTAINER_NAME" gh auth status >/dev/null 2>&1
+}
+
+container_gh_has_project_scope() {
+  "$ENGINE" exec "$CONTAINER_NAME" gh auth status 2>&1 | grep -q "'project'"
+}
+
+container_opencode_authenticated() {
+  "$ENGINE" exec "$CONTAINER_NAME" opencode auth list 2>/dev/null | grep -q "stored"
+}
+
+container_codex_authenticated() {
+  "$ENGINE" exec "$CONTAINER_NAME" test -s /state/home/.codex/auth.json >/dev/null 2>&1
+}
+
+confirm_import_host_auth() {
+  local label="$1"
+  case "$HOST_AUTH" in off) return 1 ;; import) return 0 ;; esac
+  if [ "$YES" -eq 1 ]; then return 0; fi
+  ask_confirm "Import host $label authentication into the project container?" "Y"
+}
+
+import_host_github_auth() {
+  if [ "$HOST_AUTH" != "import" ] && container_gh_authenticated && container_gh_has_project_scope; then
+    info "GitHub CLI is already authenticated inside the container."
+    return 0
+  fi
+  if ! command -v gh >/dev/null 2>&1; then
+    if [ "$HOST_AUTH" = "import" ]; then info "Host gh is not installed; cannot import host GitHub authentication."; fi
+    return 1
+  fi
+  local host_status
+  host_status="$(gh auth status 2>&1 || true)"
+  if ! printf '%s' "$host_status" | grep -q "Logged in"; then
+    if [ "$HOST_AUTH" = "import" ]; then info "Host GitHub CLI is not authenticated; cannot import host GitHub authentication."; fi
+    return 1
+  fi
+  if ! printf '%s' "$host_status" | grep -q "'project'"; then
+    if [ "$YES" -eq 0 ]; then
+      if ask_confirm "Host GitHub CLI lacks the 'project' scope. Run 'gh auth refresh -s project' on the host now?" "Y"; then
+        gh auth refresh --hostname github.com -s project || true
+        host_status="$(gh auth status 2>&1 || true)"
+      fi
+    fi
+  fi
+  if ! printf '%s' "$host_status" | grep -q "'project'"; then
+    info "Host GitHub authentication lacks the 'project' scope; using container login instead."
+    return 1
+  fi
+  if ! confirm_import_host_auth "GitHub"; then return 1; fi
+  local token imported=0
+  token="$(gh auth token 2>/dev/null || true)"
+  if [ -z "$token" ]; then
+    info "Could not read the host GitHub token; using container login instead."
+    return 1
+  fi
+  if printf '%s\n' "$token" | "$ENGINE" exec -i "$CONTAINER_NAME" gh auth login --with-token --hostname github.com >/dev/null 2>&1; then
+    if container_gh_authenticated && container_gh_has_project_scope; then
+      imported=1
+    fi
+  fi
+  unset token
+  if [ "$imported" -eq 1 ]; then
+    info "Imported host GitHub CLI authentication into the container."
+    return 0
+  fi
+  info "Host GitHub authentication import failed; using container login instead."
+  return 1
+}
+
+import_host_opencode_auth() {
+  if [ "$HOST_AUTH" != "import" ] && container_opencode_authenticated; then
+    info "OpenCode is already authenticated inside the container."
+    return 0
+  fi
+  if ! command -v opencode >/dev/null 2>&1; then
+    if [ "$HOST_AUTH" = "import" ]; then info "Host opencode is not installed; cannot import host OpenCode authentication."; fi
+    return 1
+  fi
+  if ! opencode auth list 2>/dev/null | grep -q "stored"; then
+    if [ "$HOST_AUTH" = "import" ]; then info "Host OpenCode has no stored credentials; using container login instead."; fi
+    return 1
+  fi
+  if ! confirm_import_host_auth "OpenCode"; then return 1; fi
+  if opencode auth export 2>/dev/null | "$ENGINE" exec -i "$CONTAINER_NAME" opencode auth import >/dev/null 2>&1 && container_opencode_authenticated; then
+    info "Imported host OpenCode authentication into the container."
+    return 0
+  fi
+  info "Host OpenCode authentication import failed; using container login instead."
+  return 1
+}
+
+import_host_codex_auth() {
+  if [ "$HOST_AUTH" != "import" ] && container_codex_authenticated; then
+    info "Codex is already authenticated inside the container."
+    return 0
+  fi
+  local auth_file="$HOME/.codex/auth.json"
+  if [ ! -s "$auth_file" ]; then
+    if [ "$HOST_AUTH" = "import" ]; then info "Host Codex authentication file not found; using container login instead."; fi
+    return 1
+  fi
+  if ! confirm_import_host_auth "Codex"; then return 1; fi
+  mkdir -p "$STATE_DIR/home/.codex"
+  chmod 700 "$STATE_DIR/home/.codex"
+  cp "$auth_file" "$STATE_DIR/home/.codex/auth.json"
+  chmod 600 "$STATE_DIR/home/.codex/auth.json"
+  if [ -f "$HOME/.codex/config.toml" ]; then
+    cp "$HOME/.codex/config.toml" "$STATE_DIR/home/.codex/config.toml"
+    chmod 600 "$STATE_DIR/home/.codex/config.toml"
+  fi
+  info "Imported host Codex authentication into the container."
+  return 0
+}
+
+host_claude_has_auth() {
+  if [ -s "$HOME/.claude/.credentials.json" ]; then return 0; fi
+  if command -v claude >/dev/null 2>&1; then
+    claude auth status 2>/dev/null | grep -Eq '"loggedIn"[[:space:]]*:[[:space:]]*true' && return 0
+  fi
+  return 1
+}
+
+import_host_claude_auth() {
+  if [ "$HOST_AUTH" != "import" ] && "$ENGINE" exec "$CONTAINER_NAME" claude auth status >/dev/null 2>&1; then
+    info "Claude Code is already authenticated inside the container."
+    return 0
+  fi
+  if ! host_claude_has_auth; then
+    if [ "$HOST_AUTH" = "import" ]; then info "Host Claude Code has no importable authentication; using container login instead."; fi
+    return 1
+  fi
+  if ! confirm_import_host_auth "Claude Code"; then return 1; fi
+  mkdir -p "$STATE_DIR/home/.claude"
+  chmod 700 "$STATE_DIR/home/.claude"
+  local copied=0
+  for relative in ".claude.json" ".claude/.credentials.json" ".claude/settings.json" ".claude/auth.json"; do
+    if [ -s "$HOME/$relative" ]; then
+      mkdir -p "$(dirname "$STATE_DIR/home/$relative")"
+      cp "$HOME/$relative" "$STATE_DIR/home/$relative"
+      chmod 600 "$STATE_DIR/home/$relative"
+      copied=1
+    fi
+  done
+  if [ "$copied" -eq 1 ]; then
+    info "Imported host Claude Code authentication into the container."
+    return 0
+  fi
+  info "Host Claude Code authentication import failed; using container login instead."
+  return 1
+}
+
+import_host_provider_auth() {
+  case "$1" in
+    opencode) import_host_opencode_auth ;;
+    claude_code) import_host_claude_auth ;;
+    codex) import_host_codex_auth ;;
+    openrouter) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# 8. Optional host authentication import, then guided interactive logins.
+if [ "$HOST_AUTH" != "off" ] && { [ "$NO_LOGIN" -eq 0 ] || [ "$HOST_AUTH" = "import" ]; }; then
+  info "Checking host authentication for import..."
+  import_host_github_auth || true
+  import_host_provider_auth "$PROVIDER" || true
+  if [ -n "$BROWSER_PROVIDER" ] && [ "$BROWSER_PROVIDER" != "$PROVIDER" ]; then
+    import_host_provider_auth "$BROWSER_PROVIDER" || true
+  fi
+fi
+
 if [ "$NO_LOGIN" -eq 0 ] && [ "$YES" -eq 0 ] && [ "$SKIP_ONBOARD" -eq 0 ]; then
   info "GitHub CLI authentication..."
-  if ! "$ENGINE" exec "$CONTAINER_NAME" gh auth status >/dev/null 2>&1; then
+  if ! container_gh_authenticated; then
     ct_exec_tty gh auth login --hostname github.com --git-protocol https
   fi
   GH_STATUS="$("$ENGINE" exec "$CONTAINER_NAME" gh auth status 2>&1 || true)"
@@ -450,9 +628,11 @@ if [ "$NO_LOGIN" -eq 0 ] && [ "$YES" -eq 0 ] && [ "$SKIP_ONBOARD" -eq 0 ]; then
   fi
 
   if [ "$INSTALL_OPENCODE" = "true" ] && [ "$PROVIDER" = "opencode" ]; then
-    info "OpenCode authentication..."
-    if ask_confirm "Run 'opencode auth login' inside the container now?" "Y"; then
-      ct_exec_tty opencode auth login
+    if ! container_opencode_authenticated; then
+      info "OpenCode authentication..."
+      if ask_confirm "Run 'opencode auth login' inside the container now?" "Y"; then
+        ct_exec_tty opencode auth login
+      fi
     fi
   fi
   if [ "$PROVIDER" = "claude_code" ]; then
@@ -463,14 +643,16 @@ if [ "$NO_LOGIN" -eq 0 ] && [ "$YES" -eq 0 ] && [ "$SKIP_ONBOARD" -eq 0 ]; then
   fi
   if [ "$PROVIDER" = "codex" ]; then
     info "Codex authentication..."
-    if ! "$ENGINE" exec "$CONTAINER_NAME" test -f /state/home/.codex/auth.json; then
+    if ! container_codex_authenticated; then
       ct_exec_tty codex login
     fi
   fi
   if [ "$BROWSER_PROVIDER" = "opencode" ]; then
-    info "OpenCode (browser roles) authentication..."
-    if ask_confirm "Run 'opencode auth login' for the browser profile?" "Y"; then
-      ct_exec_tty opencode auth login
+    if ! container_opencode_authenticated; then
+      info "OpenCode (browser roles) authentication..."
+      if ask_confirm "Run 'opencode auth login' for the browser profile?" "Y"; then
+        ct_exec_tty opencode auth login
+      fi
     fi
   fi
 fi
