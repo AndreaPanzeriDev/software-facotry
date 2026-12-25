@@ -541,6 +541,22 @@ factory prune --run <run-id>    # refuses a non-terminal run
 Active runs and worktrees of other projects are never touched. A terminal run keeps
 its branch on GitHub; prune only cleans local worktrees and scratch directories.
 
+To remove the local Software Factory installation from a project entirely (container
+and image, `software-factory/` state with saved credentials/logins/DB, local `.factory`
+files/worktrees and the host database registration), run from the project root:
+
+```sh
+bash /path/to/software-factory/scripts/uninstall-factory.sh --dry-run
+bash /path/to/software-factory/scripts/uninstall-factory.sh
+```
+
+Add `--yes` for non-interactive removal, `--force` to allow a running container or dirty
+worktrees, and `--clean-repo` to stage removal of `.factory/project.json` and the factory
+lines from `.gitignore` (never commits/pushes). `--keep-state`, `--keep-container`,
+`--keep-db` and `--keep-local` preserve individual pieces. GitHub is never modified.
+See [Uninstall Software Factory from a project](installation.md#uninstall-factory) for
+details. This is not the same as `factory prune`.
+
 ## Troubleshooting
 
 - **Run stopped at `failed`**: read `failure.code`, `failure.message` and `details`.

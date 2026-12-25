@@ -17,7 +17,7 @@ of the two paths below: the prerequisites are specific to each path, not cumulat
 | How it works                                         | A guided script builds a container image from a local checkout of the factory and runs everything inside that container.                            | You install the toolchain and dependencies directly on your OS and run `factory` natively.                      |
 | What you install on the host                         | **Only `bash`, `git`, and Docker or Podman** (running, with your user allowed to use it). Nothing else.                                             | The full host prerequisites: Node.js 24+, pnpm 12.30.1, Git, `gh`, and your agent provider CLI (or API access). |
 | Where Node, pnpm, `gh`, agent CLIs and Chromium live | Already installed inside the container image. You do **not** install them on the host.                                                              | Installed on your host, under your normal user environment.                                                     |
-| Where logins and credentials live                    | Interactive logins run inside the container and are stored in `<project>/software-factory/home/`; API keys go in `<project>/software-factory/.env`. | Host `~/.config/gh`, the host agent CLI auth store, and `.factory/local.json` (credential references only).     |
+| Where logins and credentials live                    | Logins live in `<project>/software-factory/home/` (after import from host auth or interactive container login); API keys go in `<project>/software-factory/.env`. | Host `~/.config/gh`, the host agent CLI auth store, and `.factory/local.json` (credential references only).     |
 | How you run `factory` afterwards                     | Through the generated wrapper: `./software-factory/bin/factory <command>` from the project root.                                                    | `factory` directly (via an alias/wrapper or `node /path/to/dist/cli/main.js <command>`).                        |
 | Platform and entry point                             | Linux, Docker or Podman — jump to [Option A](#option-a-container-installation-docker-or-podman-linux).                                              | Any host OS with Node 24 — jump to [Option B](#option-b-native-installation-from-zero-on-your-host).            |
 
@@ -38,10 +38,13 @@ image is the branch you have checked out.
   `subuid`/`subgid` ranges must be configured). The script does not run `sudo` or install
   Docker/Podman for you.
 - Network access to download base packages, `gh`, agent CLIs and build dependencies
-  during the image build, and your GitHub/model accounts for the guided logins that follow.
+  during the image build, and your GitHub/model accounts for authentication.
 
 Everything else — Node 24, pnpm `12.30.1`, `gh`, OpenCode/Claude Code/Codex binaries and
-Chromium — is built into the image, and `gh` login happens inside the container.
+Chromium — is built into the image. If `gh` or the chosen agent CLI is already logged in on
+your host, setup offers to import that authentication into the container's persistent
+`software-factory/home/` (see [Host authentication reuse](#host-authentication-reuse));
+otherwise it guides interactive logins inside the container.
 
 Clone the factory repository once (you can keep this checkout anywhere), then run the
 wizard **inside the project repository** the factory will work on:
@@ -59,7 +62,8 @@ The wizard asks two main choices at the terminal:
 
 If the chosen provider lacks a browser for the `docs_user` role (for example Codex or
 OpenRouter), it offers to route `docs_user` (and `docs_research` when needed) to an
-OpenCode profile and guide a separate `opencode auth login`.
+OpenCode profile. Its authentication is imported from the host OpenCode login (or guided
+with `opencode auth login` inside the container if none is available).
 
 What it creates in `<project>/software-factory/` (a local directory, **not** a nested
 Git repository):
@@ -68,7 +72,7 @@ Git repository):
 software-factory/            # mode 700, added to .gitignore and verified with git check-ignore
 ├── Containerfile            # copy of the Containerfile template used for the build
 ├── .env                     # mode 600: API keys only, never used at image build time
-├── home/                    # persistent container HOME: gh/opencode/claude logins live here
+├── home/                    # persistent container HOME: imported or container logins live here (mode 700)
 ├── state/                   # persistent FACTORY_HOME (SQLite DB, logs, evidence)
 ├── runtime.env              # non-secret runtime settings used by the wrapper
 └── bin/factory              # wrapper that runs factory CLI commands inside the container
@@ -85,9 +89,11 @@ How it runs:
   Node 24, pnpm `12.30.1`, git, `gh`, Chromium (for browser documentation screenshots)
   and the selected agent CLI(s), built with the host UID/GID so files are not owned by root.
 - Secrets are **never** passed as Docker/Podman build arguments. API keys come from `.env`
-  at runtime; OAuth/CLI logins (`gh auth login`, `gh auth refresh -s project`, OpenCode or
-  Claude Code login) run interactively inside the container and persist in `software-factory/home/`
-  without touching `~/.config/gh` on your host.
+  at runtime. `gh`, OpenCode, Claude Code and Codex authentication is stored in
+  `software-factory/home/` (mode 600 files inside a mode 700 directory): by default the
+  wizard imports an existing host login when available, otherwise it guides an interactive
+  login inside the container. The host login files themselves are never modified; see
+  [Host authentication reuse](#host-authentication-reuse).
 - A background container stays alive (it is not `--rm` per command) and `./software-factory/bin/factory`
   executes commands inside it with `docker exec` / `podman exec`. This keeps preview processes
   started by the factory alive while a run waits at a human gate.
@@ -133,12 +139,52 @@ bash /path/to/software-factory/scripts/setup-container.sh --engine docker --prov
   --base-url https://openrouter.ai/api/v1 --browser-provider opencode --skip-onboard
 ```
 
-Notes on non-interactive mode (`--yes`): interactive logins are skipped. Run once without
-`--yes` (or with `--skip-onboard` and log in via `docker exec -it ...` / `podman exec -it ...`)
-to persist `gh` and provider sessions into `software-factory/home/`. For API-key profiles
-put `KEY=value` in `software-factory/.env` before starting the container. If you edit `.env`
-later, rerun `setup-container.sh --skip-build` so the running container picks up the new
-environment.
+Notes on non-interactive mode (`--yes`): interactive logins are never prompted; setup
+automatically imports available host authentication into `software-factory/home/` when
+`gh`/agent CLIs are installed and logged in on the host. If host auth is unavailable, log in
+inside the container first (for example `docker exec -it ... gh auth login` or rerun with
+`--skip-onboard` and log in) before onboarding. Use `--no-host-auth` to force isolation and
+`--use-host-auth` to import explicitly. For API-key profiles put `KEY=value` in
+`software-factory/.env` before starting the container. If you edit `.env` later, rerun
+`setup-container.sh --skip-build` so the running container picks up the new environment.
+
+<a id="host-authentication-reuse"></a>
+
+### Host authentication reuse in the container
+
+The container has its own persistent `HOME` (`software-factory/home/`). Setup can copy the
+needed authentication into that directory once, leaving the container independent
+afterwards and never modifying host files:
+
+- **Default (`auto`):** in interactive mode setup asks before importing each available host
+  login; with `--yes` it imports whatever host authentication is available without prompts.
+- **`--use-host-auth`:** import host authentication without asking (also overrides an
+  existing container login for GitHub/OpenCode when explicitly forced).
+- **`--no-host-auth`:** old isolated behavior; always use container-only authentication.
+- **`--no-login`:** skip auth setup (host import is skipped too unless `--use-host-auth` is
+  passed explicitly).
+
+Imported authentication, per provider:
+
+- **GitHub CLI:** uses `gh auth token` on the host and pipes the token over stdin into
+  `gh auth login --with-token` inside the container (never in argv, logs or build args);
+  requires the host token to have the `project` scope (interactive setup offers
+  `gh auth refresh -s project` on the host if missing).
+- **OpenCode:** pipes `opencode auth export` on the host into `opencode auth import` inside
+  the container.
+- **Codex:** copies `~/.codex/auth.json` and `~/.codex/config.toml` (if present) to
+  `software-factory/home/.codex/` with mode 600.
+- **Claude Code:** copies available auth/config files (`~/.claude.json`,
+  `~/.claude/.credentials.json`, `~/.claude/settings.json`, `~/.claude/auth.json`) when the
+  host is logged in; if the host uses a non-exportable keychain credential, setup falls
+  back to the in-container login.
+- Existing valid container logins are kept in `auto` mode; they are only replaced with
+  `--use-host-auth` or a normal forced re-import.
+
+Because imported authentication lives in `software-factory/home/`, deleting that directory
+(for example with `scripts/uninstall-factory.sh`) permanently removes those imported
+credentials. The factory's own project configuration (`.factory/project.json` and
+`.factory/local.json`) is already shared through the bind-mounted project directory.
 
 The browser UI command `factory ui serve` is **not exposed through the container port mapping**
 by default: run through the wrapper it binds `127.0.0.1` inside the container. For a browser
@@ -591,6 +637,57 @@ cd /path/to/your-project
 Then follow [usage.md](usage.md) to prepare an issue, run it through the human gates
 and close the production pull request (with `./software-factory/bin/factory` instead of
 `factory` when using Option A).
+
+<a id="uninstall-factory"></a>
+
+## Uninstall Software Factory from a project
+
+To remove an existing installation **from a project directory**, run the helper script
+inside that project's Git repository (from the software-factory checkout):
+
+```sh
+# Container installation (Option A) or native installation (Option B)
+bash /path/to/software-factory/scripts/uninstall-factory.sh --dry-run
+bash /path/to/software-factory/scripts/uninstall-factory.sh
+```
+
+`--dry-run` only prints what was found and what would be removed. Without flags the
+script asks confirmation for each group before changing anything; `--yes` runs
+non-interactively and `--force` allows removing a running container and worktrees with
+uncommitted changes. Stop any `factory worker --every ...` or `factory ui serve` first.
+
+**What it removes (after confirmation):**
+
+- **Container installation:** the managed container `sf-<slug>-<hash>` only when its
+  labels prove it belongs to this project (`software-factory.project-dir` matches the
+  current project directory), then the local image `software-factory-local:<slug>-<hash>`
+  when no other container uses it.
+- **Project-local state:** `software-factory/` (wrapper `bin/factory`, `runtime.env`,
+  `.env` with API keys, `home/` with saved logins, `state/` with the SQLite DB and logs).
+  This is **permanent**: credentials and logins stored there are lost.
+- **Local `.factory` data:** `.factory/local.json`, `.factory/backups/`,
+  `.factory/ui/` and Git worktrees registered under `.factory/worktrees/` (through
+  `git worktree remove` + prune). Dirty worktrees are skipped unless `--force` is passed.
+- **Native installation:** the project row in `$FACTORY_HOME/factory.db` (default
+  `~/.factory/factory.db`) with `PRAGMA foreign_keys = ON`, so its runs, attempts,
+  work items, plans and question batches cascade. It refuses while active runs exist
+  unless `--force` is passed. The script uses Python or Node's built-in SQLite when no
+  `sqlite3` CLI is installed.
+
+**What it keeps by default:**
+
+- `.factory/project.json` (tracked in Git) and `.gitignore` are **not** modified. Pass
+  `--clean-repo` to stage removal of `.factory/project.json` (`git rm`) and remove only
+  the exact Software Factory lines from `.gitignore`. The script never commits or pushes.
+- `software-factory/`, container/image, host database registration and local `.factory`
+  artifacts can be excluded individually with `--keep-state`, `--keep-container`,
+  `--keep-db`, `--keep-local`.
+- The software-factory source checkout and **everything on GitHub** (issues, pull
+  requests, branches such as `factory/*`, `test`, and the Project board) are never
+  touched by the script. Close or archive them manually if desired.
+
+`factory prune` is different: it only deletes worktrees/scratch directories of terminal
+runs and does not uninstall the factory.
 
 ## Troubleshooting setup
 

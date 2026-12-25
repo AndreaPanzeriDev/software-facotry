@@ -20,7 +20,7 @@ Runs a guided script that builds a complete environment inside a container from 
 bash /path/to/software-factory/scripts/setup-container.sh
 ```
 
-The wizard asks for engine (`docker`/`podman`) and provider (`opencode`, `claude_code`, `codex` or OpenAI-compatible API via `openrouter`), creates a gitignored `software-factory/` state directory, guides interactive logins into the container `HOME` (`software-factory/home/`), and runs `factory onboard`. Host commands run through `./software-factory/bin/factory <command>`. See [Option A in the installation guide](docs/user/installation.md#option-a-container-installation-docker-or-podman-linux) for details.
+The wizard asks for engine (`docker`/`podman`) and provider (`opencode`, `claude_code`, `codex` or OpenAI-compatible API via `openrouter`), creates a gitignored `software-factory/` state directory, imports available host `gh`/provider authentication into the container `HOME` (`software-factory/home/`) by default (`--use-host-auth` / `--no-host-auth` available; interactive fallback inside the container), and runs `factory onboard`. Host commands run through `./software-factory/bin/factory <command>`. See [Option A in the installation guide](docs/user/installation.md#option-a-container-installation-docker-or-podman-linux) for details.
 
 ### Option B — native host installation (from zero)
 
@@ -33,6 +33,8 @@ To build and run the factory directly on your OS (no containers), you need these
 - An agent provider (`opencode`, Claude Code, Codex or an OpenRouter/OpenAI-compatible API)
 
 See [Option B in the installation guide](docs/user/installation.md#option-b-native-installation-from-zero-on-your-host) for the full steps.
+
+To remove a local installation from a project (managed container/image, project-local `software-factory/` state, `.factory` local data and host DB registration), run `bash /path/to/software-factory/scripts/uninstall-factory.sh` from the project root. `--dry-run` previews, `--yes` runs non-interactively, `--clean-repo` also stages removal of tracked `.factory/project.json` and exact factory `.gitignore` lines; GitHub is never touched. See [Uninstall Software Factory from a project](docs/user/installation.md#uninstall-factory). `factory prune` is only worktree/scratch cleanup, not uninstall.
 
 ## Install and verify (Option B only: native host)
 
