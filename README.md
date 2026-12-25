@@ -166,6 +166,7 @@ factory work --run run-42-…            # continue after a gate
 - When the production pull request is merged by a human, `work` observes it — the pull request is confirmed merged, production is fetched and the merge commit must be reachable from it — and only then records the approval and closes the run. It never merges.
 - Providers come from the profiles in `.factory/local.json` and the role assignments in `.factory/project.json`; independence and capability gates are enforced, and a missing profile fails with `provider_profile_not_found`.
 - Retryable failures (for example `provider_rate_limited`) are retried within `execution.max_attempts_per_role` with a bounded backoff; a non-retryable failure fails immediately, and an exhausted budget reports the last failure.
+- An interrupted Core process (crash, closed terminal or restarted container) leaves no permanent block: when the next command takes `core.lock`, attempts still `running` or `queued` are marked `failed` (`interrupted_process_exit`) and `runs.active_attempt_id` is cleared, so `work --run` or the next worker pass resumes. An attempt whose start is refused is discarded instead of leaving a queued row.
 - The production documentation gate uses the approved review evidence recorded by the documentation lane at the run HEAD (`evidence-docs-review-<run>-<head>`), falling back to the file-presence gate only when no review evidence exists.
 - The output carries `routes` (role, profile, provider, model), `steps`, `next` and, on failure, `failure` with its code and details. The exit code is `1` when the run stops as `failed` and `0` for human gates and waiting states, so a script can tell a failure from a pause.
 
@@ -288,7 +289,7 @@ Findings are stored with a review round, an owner and a severity:
 1. **Prior findings first.** Every open finding from earlier rounds is given to the reviewer; the Core requires one assessment per id (`fixed`, `not_fixed`, `no_longer_applies` with `file:line` evidence) and updates the stored finding. An unknown id or a missing assessment stops the review.
 2. **Independent judgement.** The reviewer forms its own hypotheses from the criteria and the raw diff before reading the builder's and QA's reports, and reruns verification itself.
 3. **Core rerun.** When verification commands are supplied, the Core reruns them in a detached worktree at the reviewed HEAD; a failure is a blocking QA finding.
-4. **Routing.** A blocking finding owned by `build` returns the run to `building`; one owned by `qa` returns it to `qa`. Over-engineering never blocks; a blocking finding owned by a human, an unassessed prior finding or an `unverified` conclusion keeps the run in `review`.
+4. **Routing.** A `blocker` finding owned by `build` returns the run to `building`; one owned by `qa` returns it to `qa`. A `conclusion: "changes_requested"` with any build/qa-owned `blocker` or `should_fix` finding (new or prior `not_fixed`) also routes the run back to `building`/`qa`. Over-engineering never blocks; a human decision, an unassessed prior finding or an `unverified` conclusion keeps the run in `review` with a `next` action explaining that the findings must be fixed before retrying.
 
 The reviewer is read-only on the branch, like QA: scratch files go to a sibling directory and any worktree change rejects the attempt.
 
