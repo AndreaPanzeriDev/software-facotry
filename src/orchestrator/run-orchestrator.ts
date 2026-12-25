@@ -1,6 +1,9 @@
 import { FactoryError } from "../errors/factory-error.js";
 import type { AgentProvider } from "../agents/provider.js";
+import type { AttemptResult } from "../contracts/generated/attempt-result.js";
 import type { TaskEnvelope } from "../contracts/generated/task-envelope.js";
+import type { AnalysisService } from "../analysis/analysis-service.js";
+import type { QuestionService } from "../questions/index.js";
 import type { BuildService } from "../build/build-service.js";
 import type { DocumentationVerifier } from "../gates/documentation.js";
 import type { VerificationCommand } from "../gates/verification.js";
@@ -15,7 +18,7 @@ import type { ReviewService } from "../review/review-service.js";
 import type { RunState } from "../workflow/states.js";
 import type { WorkflowService } from "../workflow/service.js";
 
-export type StopReason = "human_gate" | "completed" | "changes_requested" | "unverified" | "waiting" | "failed";
+export type StopReason = "human_gate" | "completed" | "changes_requested" | "unverified" | "waiting" | "input_required" | "failed";
 
 export interface AdvanceError {
   code: string;
@@ -60,6 +63,9 @@ export interface RunOrchestratorOptions {
   maxSteps?: number;
   /** Total attempts allowed per lane when a failure is marked retryable (default 1 = no retry). */
   maxAttemptsPerRole?: number;
+  /** Pre-build analysis lane. When omitted, runs go straight to build. */
+  analysisProvider?: { provider: AgentProvider; model?: string };
+  maxQuestionRounds?: number;
   /** Base delay between retries; defaults to a short exponential backoff capped at 5 seconds. */
   retryDelayMs?: number;
 }
@@ -82,13 +88,15 @@ export class RunOrchestrator {
       previews: PreviewService;
       gates: HumanGateService;
       release: ReleaseService;
+      analysis?: AnalysisService;
+      questions?: QuestionService;
     },
     private readonly options: RunOrchestratorOptions,
   ) {}
 
-  async advance(runId: string): Promise<AdvanceResult> {
+  async advance(runId: string, maxStepsOverride?: number): Promise<AdvanceResult> {
     const steps: string[] = [];
-    const maxSteps = this.options.maxSteps ?? 20;
+    const maxSteps = maxStepsOverride ?? this.options.maxSteps ?? 20;
     const maxAttempts = Math.max(1, this.options.maxAttemptsPerRole ?? 1);
     const retries = new Map<RunState, number>();
     for (let step = 0; step < maxSteps; step += 1) {
@@ -97,15 +105,33 @@ export class RunOrchestrator {
       const state = run.state;
       try {
         switch (run.state) {
-          case "building":
-            await this.services.build.executeBuild({
+          case "building": {
+            if (this.services.analysis && this.options.analysisProvider && !run.analysisCompleted) {
+              const analysis = await this.services.analysis.executeAnalysis({
+                runId,
+                provider: this.options.analysisProvider.provider,
+                project: this.options.project,
+                ...(this.options.analysisProvider.model ? { model: this.options.analysisProvider.model } : {}),
+              });
+              if (analysis.status === "needs_input") {
+                return this.pauseForQuestions(runId, "analysis", analysis.questions, analysis.context, steps);
+              }
+              steps.push("analysis");
+              retries.delete(state);
+              continue;
+            }
+            const buildOutcome = await this.services.build.executeBuild({
               runId,
               provider: this.options.providers.build,
               project: this.options.project,
               ...(this.options.models?.build ? { model: this.options.models.build } : {}),
             });
+            if (buildOutcome.status === "needs_input") {
+              return this.pauseForQuestions(runId, "build", buildOutcome.questions, buildOutcome.result.summary, steps);
+            }
             steps.push("build");
             break;
+          }
           case "qa": {
             const outcome = await this.services.qa.executeQa({
               runId,
@@ -268,6 +294,26 @@ export class RunOrchestrator {
     const hinted = error.details?.retryAfterMs;
     if (typeof hinted === "number" && hinted > 0) return Math.min(hinted, base);
     return base;
+  }
+
+  private pauseForQuestions(
+    runId: string,
+    roleLabel: string,
+    questions: NonNullable<AttemptResult["questions"]>,
+    context: string,
+    steps: string[],
+  ): AdvanceResult {
+    const maxRounds = Math.max(1, this.options.maxQuestionRounds ?? 12);
+    if (this.services.questions) {
+      if (this.services.questions.repository.countForRun(runId) >= maxRounds) {
+        return this.stop(runId, "waiting", `Clarification round limit (${maxRounds}) reached; review the issue and continue the run`, steps);
+      }
+      const batch = this.services.questions.createForRun(this.repository.getRun(runId), roleLabel, questions, context);
+      this.workflow.waitForInput(runId, `${roleLabel} questions (${batch.id})`);
+      return this.stop(runId, "input_required", `awaiting human answers to ${batch.questions.length} question(s) in ${roleLabel}`, steps);
+    }
+    this.workflow.waitForInput(runId, `${roleLabel} needs human input`);
+    return this.stop(runId, "input_required", `${roleLabel} needs human input`, steps);
   }
 
   private stop(runId: string, stop: StopReason, detail: string | undefined, steps: string[], error?: AdvanceError): AdvanceResult {

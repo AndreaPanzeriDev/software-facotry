@@ -48,6 +48,10 @@ export const DEFAULT_PROJECT_CONFIG = {
     max_concurrent_runs: 1,
     max_attempts_per_role: 3,
     no_progress_cycles: 3,
+    max_question_rounds: 12,
+  },
+  questions: {
+    github_mirror: false,
   },
 } as const;
 

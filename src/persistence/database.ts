@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import type { Database as DatabaseType } from "better-sqlite3";
 import { initialMigration } from "./migrations/001-initial.js";
 import { planningMigration } from "./migrations/003-planning.js";
+import { questionsMigration } from "./migrations/004-questions.js";
 
 const require = createRequire(import.meta.url);
 const Database = require("better-sqlite3") as typeof import("better-sqlite3");
@@ -18,6 +19,7 @@ const MIGRATIONS = [
     `,
   },
   { version: 3, name: "planning", sql: planningMigration },
+  { version: 4, name: "questions_and_analysis", sql: questionsMigration },
 ];
 
 export type FactoryDatabase = DatabaseType;

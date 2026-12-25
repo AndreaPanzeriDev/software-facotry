@@ -15,7 +15,33 @@
     "findings": { "type": "array", "items": { "$ref": "finding.schema.json" } },
     "uncertainties": { "type": "array", "items": { "type": "string", "minLength": 1 } },
     "remaining_work": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["question"],
+        "properties": {
+          "question": { "type": "string", "minLength": 1 },
+          "context": { "type": "string", "minLength": 1 },
+          "recommended_answer": { "type": "string", "minLength": 1 },
+          "options": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
     "result": { "type": "object" },
     "failure_reason": { "$ref": "common.schema.json#/$defs/failureReason" }
-  }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "needs_input" } }, "required": ["status"] },
+      "then": {
+        "required": ["questions"],
+        "properties": { "questions": { "type": "array", "minItems": 1 } }
+      }
+    }
+  ]
 }

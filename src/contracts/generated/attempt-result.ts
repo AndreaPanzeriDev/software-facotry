@@ -1,6 +1,6 @@
 /* Generated from JSON Schema. Do not edit directly. */
 
-export interface AttemptResult {
+export type AttemptResult = {
   schema_version: 1;
   attempt_id: string;
   status: 'completed' | 'partial' | 'changes_requested' | 'needs_input' | 'blocked' | 'failed';
@@ -11,11 +11,18 @@ export interface AttemptResult {
   findings: Finding[];
   uncertainties: string[];
   remaining_work: string[];
+  questions?: {
+    question: string;
+    context?: string;
+    recommended_answer?: string;
+    options?: string[];
+  }[];
   result?: {
     [k: string]: unknown;
   };
   failure_reason?: FailureReason;
-}
+};
+
 export interface EvidenceRef {
   id: string;
   type: 'test_log' | 'screenshot' | 'document' | 'diagram' | 'report' | 'source' | 'other';

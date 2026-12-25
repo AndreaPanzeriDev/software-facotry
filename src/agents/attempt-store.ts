@@ -81,6 +81,12 @@ export class RunAttemptStore implements AttemptStore {
   }
 
   validateResult(task: TaskEnvelope, result: AttemptResult): void {
+    if (task.inputs.phase === "analysis") {
+      if (result.head_sha !== task.base_sha) {
+        throw new FactoryError({ code: "head_mismatch", message: "Analysis result HEAD must match the run base SHA" });
+      }
+      return;
+    }
     if (task.role !== "build" && this.repository.getRun(task.run_id).headSha !== result.head_sha) {
       throw new FactoryError({ code: "head_mismatch", message: "Result HEAD does not match the run HEAD" });
     }

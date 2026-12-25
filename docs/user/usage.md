@@ -27,6 +27,15 @@ Agents never change the state of a run. The Core validates every agent result,
 commits, pushes and creates pull requests; it stops every time a human decision is
 required.
 
+Before the first build commit, `building` runs a **read-only analysis and clarification
+phase** using the internal `factory-analysis` contract plus the vendored `grilling` and
+`domain-modeling` skills. The agent looks up facts in the repository or external
+documentation itself and asks you only for genuine decisions. When it (or a later
+build attempt) returns `status: "needs_input"`, the run parks in `waiting_input` with
+`resume_state` pointing to `building` — **it does not fail** — and its board card stays
+in `In Progress`. Once you answer locally, it resumes in the same worktree with your
+answers and prior context. Human gates:
+
 Human gates:
 
 1. **Preview** (`preview`): you make the worktree visible in the preview environment
@@ -122,9 +131,12 @@ An issue without either a checklist or `--accept` fails with
 factory intake draft --request "Users need to export orders as CSV" --title "CSV export"
 ```
 
-This creates a local **draft** work item; it does not create a GitHub issue. Review
-the returned draft (`outcome`, `workItem`, `open_questions`). When you agree, approve
-it:
+This creates a local **draft** work item; it does not create a GitHub issue. If the
+drafting role returns `outcome: "needs_input"`, its `open_questions` are also saved as
+an open question batch on your PC: answer with `factory questions` and
+`factory answer --request <batch-id>` (printed in the batch output), then run
+`factory intake draft --work-item <work-item-id>` to continue the same draft with
+those answers. When you agree with the draft, approve it:
 
 ```sh
 factory intake approve --work-item <work-item-id> --backlog-status Backlog
@@ -195,6 +207,103 @@ error in `failure`.
 
 If `work` exits `1`, fix the reported problem and run `factory work --run <run-id>`
 again; the state machine preserves the state, worktree and history.
+
+When `work` stops in `waiting_input` for questions, it exits with code `0` (like other
+human gates and waiting states); `next` and `detail` tell you where to answer.
+
+## Clarification questions on your PC
+
+Questions are **local-first**: you answer on your PC, not on GitHub. A question batch
+contains one or more items (`q1`, `q2`, …), each with question text, optional context,
+an optional recommended answer and optional short choices.
+
+### How resume works
+
+1. The agent returns `status: "needs_input"` with a `questions` array (facts are the
+   agent's job to look up; only decisions belong to you).
+2. The Core stores the batch in SQLite (`input_requests`) and puts the run in
+   `waiting_input`. The board card stays `In Progress`.
+3. You submit answers. The batch is closed atomically once (`open` → `submitted`); a
+   duplicate submission is rejected instead of starting a second agent.
+4. A worker (or your open `--interactive` command) marks the batch `resumed`, moves
+   the run back to its `resume_state` and starts a new agent attempt **in the same
+   worktree** with the full Q&A history (`task.inputs.clarifications` and prompt
+   section) plus the existing uncommitted files. Only the Core commits. Analysis asks
+   the next frontier round or finishes with a brief for `build`; `build` questions
+   resume `build` directly without re-running completed analysis.
+5. By default the clarification round limit is 12 (`execution.max_question_rounds` in
+   `.factory/project.json`); reaching it stops the pass with a clear detail message
+   instead of cycling forever.
+
+### Channel A — Factory UI on your PC (primary inbox)
+
+```sh
+factory ui serve --port 4317
+# open http://127.0.0.1:4317/ in your browser
+```
+
+- Every page served by the UI includes the Core-owned `<factory-questions-panel>`
+  component (served from `/ui/core/questions.js` and injected automatically even if
+  an AI-generated theme forgot it). You can run `factory ui serve` **even before
+  `factory ui generate`**: a minimal built-in page with the questions inbox is served.
+- The panel lists open batches with recommended answers and choices, gives each
+  question an input box, checks for empty answers and sends them to
+  `POST /api/runs/{id}/actions/answer`.
+- `factory ui serve` runs a **built-in worker loop by default** (in-process; disabled by
+  `--read-only` or `--no-worker`, pause set by `--worker-every <seconds>`). Submitting
+  answers in the browser **wakes the worker immediately**, so the agent resumes
+  without you opening a second terminal.
+- The HTTP server holds **no permanent `core.lock`**; worker passes take and release
+  the Core lock one pass at a time, so terminal commands (`factory status`, `work`,
+  `approve-local`, `answer`, etc.) can also run between passes.
+- `--read-only` disables both the worker and the answer endpoint: the panel is shown
+  read-only (`canAnswer: false` in `GET /api/questions`).
+
+### Channel A — terminal commands
+
+```sh
+factory questions                       # JSON inbox of open batches on this project (--all for all projects)
+factory answer --run <run-id>           # prompts for each question, saves and resumes the run now
+# non-interactive: one answer per question, positional or explicit questionId=value
+factory answer --run <run-id> --answer q1="Semicolon" --answer q2="Yes"
+# save answers for a worker to pick up later, without running them in this command:
+factory answer --run <run-id> --answer q1="Semicolon" --save-only
+```
+
+For an **intake** batch (no run yet), use `factory answer --request <batch-id>`; its
+JSON `next` prints the exact `factory intake draft --work-item <id>` command that
+continues the draft with all previous answers.
+
+### Channel B — inline terminal prompt (`--interactive`)
+
+When you launch or continue a run yourself in an interactive terminal, add
+`--interactive`:
+
+```sh
+factory work --issue 42 --authorize --interactive
+factory work --run <run-id> --interactive
+```
+
+The command stays open. Whenever the analysis or build asks a question, it prints the
+question, context, recommended answer and options right in your terminal, reads your
+answer and immediately continues the run in the same invocation. If you press Ctrl+C
+or close stdin, nothing is lost: the batch stays open on your PC and can still be
+answered in the UI or with `factory answer`.
+
+### Optional GitHub mirror (off by default)
+
+By default **no question comments are posted to GitHub** and the board card simply
+stays `In Progress`. To also post an informational comment on the issue, add this to
+`.factory/project.json`:
+
+```json
+{
+  "questions": { "github_mirror": true }
+}
+```
+
+The comment tells the reader to answer locally (UI or `factory answer --run …`) and
+is idempotent per question batch. Answers still travel through the local channels.
 
 ## Human gate 1 — preview
 
@@ -376,13 +485,21 @@ factory ui validate
 factory ui serve --port 4317
 ```
 
-Open `http://127.0.0.1:4317/` in your browser. `ui serve --read-only` exposes the data
-API without the run actions. The dashboard is optional and per-user; it is never
-committed. The API is loopback-only and exposes:
+Open `http://127.0.0.1:4317/` in your browser. Even if `.factory/ui` has not been
+generated, `ui serve` serves a built-in page with the Core `<factory-questions-panel>`.
+When a generated theme exists, the panel is injected into its HTML if the theme did
+not already include the tag, so the inbox cannot disappear because of a theme.
+
+`ui serve` runs its built-in worker loop by default (woken immediately when an answer
+arrives); pass `--no-worker` to only serve HTTP, or `--read-only` to disable both run
+actions and the worker. The HTTP server does not hold `core.lock` for its lifetime:
+each worker pass acquires and releases the lock separately. The dashboard is optional
+and per-user and is never committed. The API is loopback-only and exposes:
 
 - `GET /api/health`, `/api/projects`, `/api/runs`, `/api/runs/{id}`, `/api/stats`;
-- `POST /api/runs/{id}/actions/approve-local` with `{"actorId":"..."}`, `/pause`,
-  `/resume`.
+- `GET /api/questions` — open question batches and `canAnswer` (`true` unless read-only);
+- `POST /api/runs/{id}/actions/approve-local` with `{"actorId":"..."}`, `/pause`, `/resume`;
+- `POST /api/runs/{id}/actions/answer` with `{"requestId":"...","answers":[{"questionId":"...","answer":"..."}]}` (`400` on invalid/empty answers, `409` if the batch is no longer open, `501` in read-only mode).
 
 ### What the dashboard looks like
 
@@ -470,9 +587,9 @@ its branch on GitHub; prune only cleans local worktrees and scratch directories.
   honest capabilities. See the README section “Providers and routing”.
 - **Keychain credentials are not read yet.** Use environment-variable credentials
   (`type: "env"`).
-- **No daemon.** `worker` is a command you run or loop with `--every`; it is not a
-  background service. Board automation (`Ready` pickup and `Done` after a merge)
-  only happens while that loop is running; explicit `factory work` commands still
-  update the board without it.
+- **No system daemon.** `worker` is a command you run or loop with `--every`; it is not
+  a background OS service. A non-read-only `factory ui serve` runs the same worker
+  loop in-process while it stays open (disable with `--no-worker`), and acquires the
+  Core lock per pass.
 - **Disposable test repositories.** Treat this as a personal preview of the factory,
   not a production release system.

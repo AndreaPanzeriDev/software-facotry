@@ -176,7 +176,7 @@ export class WorkflowService {
     });
   }
 
-  resolveInput(runId: string): RunRecord {
+  resolveInput(runId: string, extraPayload: Record<string, unknown> = {}): RunRecord {
     const run = this.repository.getRun(runId);
     requireCondition(run.state === "waiting_input" && run.resumeState, "invalid_resume_state", "Run is not waiting for input");
     return this.repository.transitionRun({
@@ -184,7 +184,7 @@ export class WorkflowService {
       expectedState: "waiting_input",
       eventType: "INPUT_RESOLVED",
       toState: run.resumeState,
-      payload: {},
+      payload: extraPayload,
     });
   }
 

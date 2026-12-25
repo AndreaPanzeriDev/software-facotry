@@ -205,7 +205,15 @@
       "properties": {
         "max_concurrent_runs": { "type": "integer", "minimum": 1 },
         "max_attempts_per_role": { "type": "integer", "minimum": 1 },
-        "no_progress_cycles": { "type": "integer", "minimum": 1 }
+        "no_progress_cycles": { "type": "integer", "minimum": 1 },
+        "max_question_rounds": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "questions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "github_mirror": { "type": "boolean" }
       }
     }
   },

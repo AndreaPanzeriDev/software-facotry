@@ -17,7 +17,7 @@ import { WorkRepository } from "../persistence/work.js";
 import { validateDashboard } from "../ui/index.js";
 import { generateDashboard } from "../ui/index.js";
 import { GitRepository } from "../git/git-repository.js";
-import { startUiServer } from "../ui/serve.js";
+import { executeUiServe } from "./ui-serve-command.js";
 import { executeRun, approveLocal } from "./run-command.js";
 import { executeWork } from "./work-command.js";
 import { executeWorkerPass, type WorkerPassResult } from "./worker-command.js";
@@ -32,6 +32,7 @@ import {
   executeResearch,
 } from "./pre-run-commands.js";
 import { loadConfig, openCliContext, projectRoot, type CliContext, type CliRuntime } from "./runtime.js";
+import { executeAnswer, executeQuestionsList } from "./answer-command.js";
 
 export async function runCli(args: string[], runtime: CliRuntime): Promise<number> {
   let commandExitCode = 0;
@@ -455,37 +456,37 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
     });
 
   ui.command("serve")
-    .description("Serve the Core API and the dashboard on localhost")
+    .description("Serve the Core API, guaranteed question panel and dashboard on localhost")
     .option("--root <dir>", "Dashboard directory", ".factory/ui")
     .option("--port <number>", "Port on 127.0.0.1", Number, 4317)
-    .option("--read-only", "Do not expose the run actions")
+    .option("--read-only", "Do not expose run actions or run the built-in worker")
+    .option("--no-worker", "Disable the built-in worker loop")
+    .option("--worker-every <seconds>", "Pause between built-in worker passes", Number, 30)
     .action(async (options) => {
-      await withContext(runtime, async (context) => {
-        const running = await startUiServer(context.database, {
+      // The HTTP context holds no Core lock; the built-in worker acquires it per pass.
+      const context = await openCliContext(runtime, { lock: false });
+      try {
+        await executeUiServe(runtime, context, {
           root: resolve(projectRoot(runtime), options.root),
-          port: options.port,
-          projectId: await currentProjectId(runtime),
-          ...(options.readOnly ? {} : {
-            actions: {
-              approveLocal: (runId: string, actorId: string) => approveLocal(context, runId, actorId),
-              pause: (runId: string) => context.workflow.pause(runId, "ui"),
-              resume: (runId: string) => context.workflow.resume(runId),
-            },
-          }),
+          port: options.port as number,
+          readOnly: Boolean(options.readOnly),
+          worker: options.worker !== false,
+          workerEvery: Number(options.workerEvery),
+          ...(runtime.abortSignal ? { signal: runtime.abortSignal } : {}),
+        }, {
+          onStarted: ({ url, workerEnabled, dashboardFiles, endpoints }) => {
+            runtime.stdout(JSON.stringify({
+              url,
+              dashboard: workerEnabled || endpoints.length > 0 || dashboardFiles > 0 ? { files: dashboardFiles, endpoints } : null,
+              actions: options.readOnly ? [] : ["approve-local", "answer", "pause", "resume"],
+              worker: { enabled: workerEnabled, everySeconds: Math.max(1, Number(options.workerEvery)) },
+            }));
+          },
         });
-        runtime.stdout(JSON.stringify({
-          url: running.url,
-          dashboard: running.dashboard ? { files: running.dashboard.files.length, endpoints: running.dashboard.endpoints } : null,
-          actions: options.readOnly ? [] : ["approve-local", "pause", "resume"],
-        }));
-        await new Promise<void>((resolveWait) => {
-          const stop = (): void => resolveWait();
-          process.once("SIGINT", stop);
-          process.once("SIGTERM", stop);
-          running.server.once("close", stop);
-        });
-        await running.close();
-      });
+      } finally {
+        context.database.close();
+        await context.release();
+      }
     });
 
   const sentry = program.command("sentry").description("Sentry integration");
@@ -795,6 +796,7 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
     .option("--confirm-preview", "Confirm that the environment serves the worktree (human decision)")
     .option("--actor <actorId>", "Human actor recorded when a production merge is observed", "cli-user")
     .option("--max-steps <number>", "Maximum lane steps", Number)
+    .option("--interactive", "Prompt for clarification answers in this terminal when questions arise")
     .action(async (options) => {
       await withContext(runtime, async (context) => {
         const result = await executeWork(context, {
@@ -807,10 +809,40 @@ export async function runCli(args: string[], runtime: CliRuntime): Promise<numbe
           confirmPreview: Boolean(options.confirmPreview),
           actor: options.actor as string,
           ...(options.maxSteps ? { maxSteps: options.maxSteps as number } : {}),
+          interactive: Boolean(options.interactive),
         });
         runtime.stdout(JSON.stringify(result));
         // A failed run must be detectable by scripts; human gates and waiting stays 0.
         if (result.stop === "failed") commandExitCode = 1;
+      });
+    });
+
+  program.command("questions")
+    .description("List human question batches currently open on this PC (inbox)")
+    .option("--all", "Include batches of all registered projects")
+    .action(async (options) => {
+      await withContext(runtime, async (context) => {
+        runtime.stdout(JSON.stringify({ questions: executeQuestionsList(context, options.all ? null : (await currentProjectId(runtime))) }));
+      });
+    });
+
+  program.command("answer")
+    .description("Answer open clarification questions and resume the run (unless --save-only)")
+    .option("--run <runId>", "Run whose open question batch should be answered")
+    .option("--request <id>", "Specific question batch id (required for intake batches)")
+    .option("--answer <value...>", "Answers as questionId=value (or positional in question order)")
+    .option("--actor <actorId>", "Human actor id recorded on answers", "cli-user")
+    .option("--save-only", "Only save the answers; let a worker resume the run later")
+    .action(async (options) => {
+      await withContext(runtime, async (context) => {
+        const result = await executeAnswer(context, {
+          ...(options.run ? { runId: options.run as string } : {}),
+          ...(options.request ? { requestId: options.request as string } : {}),
+          ...(options.answer ? { answers: options.answer as string[] } : {}),
+          actor: options.actor as string,
+          noRun: Boolean(options.saveOnly),
+        });
+        runtime.stdout(JSON.stringify(result));
       });
     });
 

@@ -12,6 +12,7 @@ const schemaNames = [
   "project-config",
   "local-config",
   "intake-result",
+  "analysis-result",
   "build-result",
   "qa-result",
   "security-result",

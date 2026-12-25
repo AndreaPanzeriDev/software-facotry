@@ -148,6 +148,10 @@ export interface ProjectConfig {
     max_concurrent_runs: number;
     max_attempts_per_role: number;
     no_progress_cycles: number;
+    max_question_rounds?: number;
+  };
+  questions?: {
+    github_mirror?: boolean;
   };
 }
 export interface RoleProvider {

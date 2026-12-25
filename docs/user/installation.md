@@ -140,9 +140,13 @@ put `KEY=value` in `software-factory/.env` before starting the container. If you
 later, rerun `setup-container.sh --skip-build` so the running container picks up the new
 environment.
 
-The dashboard command `factory ui serve` is not exposed through the container port mapping
-by default: it binds `127.0.0.1` inside the container. Use it from a host installation or
-on a host-network setup if you need the dashboard.
+The browser UI command `factory ui serve` is **not exposed through the container port mapping**
+by default: run through the wrapper it binds `127.0.0.1` inside the container. For a browser
+inbox on your host PC, use a host installation (or a host-network / explicit port-forward
+setup). All terminal question channels work directly through the wrapper without any port
+mapping: `./software-factory/bin/factory questions`,
+`./software-factory/bin/factory answer --run <id>` and
+`./software-factory/bin/factory work ... --interactive`.
 
 ## Option B: native installation from zero on your host
 
@@ -502,6 +506,42 @@ The preview is how you inspect the worktree before approving it. Choose one adap
 The default preview URL is `http://127.0.0.1:3000` and the health path is `/`. Adjust
 them with `--preview-url` and `--preview-health-path` if your project serves
 elsewhere.
+
+### Local questions and Factory UI options
+
+Every run starts with a read-only analysis phase (`factory-analysis` + `grilling` +
+`domain-modeling`) that can pause with structured questions on your PC. You answer in
+the local Factory UI (`factory ui serve`, built-in worker enabled by default), with
+`factory questions` / `factory answer --run <id>`, or inline with
+`factory work ... --interactive`. The board card stays in `In Progress` and GitHub is
+not required.
+
+Optional settings in `.factory/project.json` (both optional; defaults shown):
+
+```json
+{
+  "execution": {
+    "max_concurrent_runs": 1,
+    "max_attempts_per_role": 3,
+    "no_progress_cycles": 3,
+    "max_question_rounds": 12
+  },
+  "questions": {
+    "github_mirror": false
+  }
+}
+```
+
+- `execution.max_question_rounds` caps the number of clarification batches per run
+  (default `12`).
+- `questions.github_mirror` (`true`/`false`, default `false`) posts an informational,
+  idempotent issue comment when a question batch opens, telling you to answer locally.
+  It never changes the fact that answers go through local channels.
+
+Note on container Option A: `./software-factory/bin/factory ui serve` serves loopback
+**inside** the container and is not mapped to the host browser by default (see the
+Option A section above). Use `factory answer` / `factory work --interactive` through the
+wrapper, or run `factory ui serve` from a native installation to answer in your host browser.
 
 ## Optional integrations
 

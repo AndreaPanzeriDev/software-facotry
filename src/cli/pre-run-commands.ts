@@ -59,18 +59,22 @@ async function prepare(context: CliContext, runtime: CliRuntime, dependencies: P
 
 export async function executeIntakeDraft(
   context: CliContext,
-  input: { request: string; title?: string; workItemId?: string; workItemTitle?: string },
+  input: { request?: string; title?: string; workItemId?: string; workItemTitle?: string },
   dependencies: PreRunDependencies = {},
 ) {
   const prepared = await prepare(context, context.runtime, dependencies);
   const route = prepared.router.route("intake");
   const work = new WorkRepository(context.database);
   const runner = new ProjectAgentRunner(context.database, prepared.config.project.id);
+  const request = input.request ?? (input.workItemId ? work.getWorkItem(input.workItemId).body : "");
+  if (!request.trim()) {
+    throw new FactoryError({ code: "intake_request_missing", message: "intake draft needs --request, or --work-item with existing content" });
+  }
   const result = await new IntakeService(work, runner).draft({
     projectId: prepared.config.project.id,
     baseSha: prepared.baseSha,
     workspacePath: prepared.workspacePath,
-    request: input.request,
+    request,
     provider: route.provider,
     model: route.model,
     ...(input.title ? { title: input.title } : {}),

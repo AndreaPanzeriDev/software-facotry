@@ -24,8 +24,16 @@ export interface RunningUiServer {
  * breaks the guard.
  */
 export async function startUiServer(database: FactoryDatabase, options: UiServerOptions): Promise<RunningUiServer> {
-  const dashboard = options.root ? await validateDashboard(options.root) : null;
-  if (dashboard) assertDashboard(dashboard);
+  let dashboard: DashboardReport | null = null;
+  if (options.root) {
+    const candidate = await validateDashboard(options.root);
+    const onlyMissing = candidate.violations.length === 1 && candidate.violations[0]?.code === "dashboard_missing_entry";
+    // A dashboard is optional: if none was generated yet, serve the Core fallback page.
+    if (!onlyMissing) {
+      assertDashboard(candidate);
+      dashboard = candidate;
+    }
+  }
 
   const server = createCoreServer({
     database,

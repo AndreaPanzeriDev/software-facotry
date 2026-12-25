@@ -110,6 +110,11 @@ function scriptedAttempt(task: TaskEnvelope, result: Record<string, unknown>): A
 /** Behaviours of an agent that follows every lane contract. */
 export function conformingBehaviours(): Partial<Record<TaskEnvelope["role"], RoleBehaviour>> {
   return {
+    intake: (task) => scriptedAttempt(task, {
+      brief: "Clarified implementation scope from the issue and existing acceptance criteria.",
+      decisions: ["Proceed with the work item scope and acceptance criteria as written."],
+      research: [{ question: "Where does the change belong?", sources: ["work item"], conclusion: "Create the requested output in the repository root." }],
+    }),
     build: async (task) => {
       await writeFile(resolve(task.workspace_path, "answer.txt"), "42\n");
       return scriptedAttempt(task, {
