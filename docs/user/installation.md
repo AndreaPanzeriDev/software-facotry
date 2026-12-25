@@ -592,6 +592,57 @@ Then follow [usage.md](usage.md) to prepare an issue, run it through the human g
 and close the production pull request (with `./software-factory/bin/factory` instead of
 `factory` when using Option A).
 
+<a id="uninstall-factory"></a>
+
+## Uninstall Software Factory from a project
+
+To remove an existing installation **from a project directory**, run the helper script
+inside that project's Git repository (from the software-factory checkout):
+
+```sh
+# Container installation (Option A) or native installation (Option B)
+bash /path/to/software-factory/scripts/uninstall-factory.sh --dry-run
+bash /path/to/software-factory/scripts/uninstall-factory.sh
+```
+
+`--dry-run` only prints what was found and what would be removed. Without flags the
+script asks confirmation for each group before changing anything; `--yes` runs
+non-interactively and `--force` allows removing a running container and worktrees with
+uncommitted changes. Stop any `factory worker --every ...` or `factory ui serve` first.
+
+**What it removes (after confirmation):**
+
+- **Container installation:** the managed container `sf-<slug>-<hash>` only when its
+  labels prove it belongs to this project (`software-factory.project-dir` matches the
+  current project directory), then the local image `software-factory-local:<slug>-<hash>`
+  when no other container uses it.
+- **Project-local state:** `software-factory/` (wrapper `bin/factory`, `runtime.env`,
+  `.env` with API keys, `home/` with saved logins, `state/` with the SQLite DB and logs).
+  This is **permanent**: credentials and logins stored there are lost.
+- **Local `.factory` data:** `.factory/local.json`, `.factory/backups/`,
+  `.factory/ui/` and Git worktrees registered under `.factory/worktrees/` (through
+  `git worktree remove` + prune). Dirty worktrees are skipped unless `--force` is passed.
+- **Native installation:** the project row in `$FACTORY_HOME/factory.db` (default
+  `~/.factory/factory.db`) with `PRAGMA foreign_keys = ON`, so its runs, attempts,
+  work items, plans and question batches cascade. It refuses while active runs exist
+  unless `--force` is passed. The script uses Python or Node's built-in SQLite when no
+  `sqlite3` CLI is installed.
+
+**What it keeps by default:**
+
+- `.factory/project.json` (tracked in Git) and `.gitignore` are **not** modified. Pass
+  `--clean-repo` to stage removal of `.factory/project.json` (`git rm`) and remove only
+  the exact Software Factory lines from `.gitignore`. The script never commits or pushes.
+- `software-factory/`, container/image, host database registration and local `.factory`
+  artifacts can be excluded individually with `--keep-state`, `--keep-container`,
+  `--keep-db`, `--keep-local`.
+- The software-factory source checkout and **everything on GitHub** (issues, pull
+  requests, branches such as `factory/*`, `test`, and the Project board) are never
+  touched by the script. Close or archive them manually if desired.
+
+`factory prune` is different: it only deletes worktrees/scratch directories of terminal
+runs and does not uninstall the factory.
+
 ## Troubleshooting setup
 
 - `invalid_repository`: use `--repository owner/name`.
