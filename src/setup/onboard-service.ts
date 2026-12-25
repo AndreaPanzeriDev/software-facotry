@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { FactoryError } from "../errors/factory-error.js";
 import type { LocalConfig, Profile } from "../contracts/generated/local-config.js";
@@ -7,6 +7,7 @@ import { ProviderRouter, routingConfigFromProject } from "../agents/router.js";
 import { defaultCommandRunner, defaultInteractiveRunner, type CommandRunner, type InteractiveRunner } from "./command-runner.js";
 import { ghAuthScopes, ensureRepositoryAccess, resolveGitHubProject } from "./github-onboard.js";
 import {
+  DEFAULT_ONBOARD_GITIGNORE,
   detectPreviewConfiguration,
   detectVerificationCandidates,
   isOnlyOnboardChanges,
@@ -109,6 +110,49 @@ async function remoteBranchExists(runner: CommandRunner, root: string, branch: s
 
 function isNonEmptyCommandArray(command: string[] | undefined): command is string[] {
   return Array.isArray(command) && command.length > 0 && command.every((part) => part.trim() !== "");
+}
+
+function stripManagedGitignoreLines(text: string): string {
+  const managed = new Set<string>(DEFAULT_ONBOARD_GITIGNORE);
+  return text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .filter((line) => !managed.has(line.trim()))
+    .join("\n")
+    .replace(/\n+$/, "");
+}
+
+/**
+ * An older setup-container run may have appended the factory entries to .gitignore
+ * before onboarding switched to production; a dirty .gitignore then blocks the
+ * fast-forward pull when the remote production branch also changed it. Restore the
+ * file to HEAD only when the working diff consists solely of managed factory lines:
+ * onboarding merges them again after the pull. Non-factory .gitignore edits are left
+ * alone and reported as a dirty tree.
+ */
+async function restoreFactoryOnlyGitignoreChanges(runner: CommandRunner, root: string): Promise<void> {
+  const status = await runner.run("git", ["status", "--porcelain", "--", ".gitignore"], { cwd: root });
+  if (status.code !== 0 || status.stdout.trim() === "") return;
+  const working = await readFile(resolve(root, ".gitignore"), "utf8").catch(() => undefined);
+  const head = await runner.run("git", ["show", "HEAD:.gitignore"], { cwd: root });
+  const headExists = head.code === 0;
+  if (working !== undefined) {
+    if (stripManagedGitignoreLines(working) !== stripManagedGitignoreLines(headExists ? head.stdout : "")) {
+      throw new FactoryError({
+        code: "onboard_worktree_dirty",
+        message: "Commit or stash your .gitignore changes before onboarding (only Software Factory ignore entries are managed automatically).",
+      });
+    }
+    if (headExists) {
+      await mustRun(runner, "git", ["checkout", "HEAD", "--", ".gitignore"], { cwd: root });
+    } else {
+      await rm(resolve(root, ".gitignore"), { force: true });
+    }
+    return;
+  }
+  if (headExists) {
+    await mustRun(runner, "git", ["checkout", "HEAD", "--", ".gitignore"], { cwd: root });
+  }
 }
 
 async function checkProviders(root: string, env: NodeJS.ProcessEnv, runnerProfiles: ProviderBootstrapProfiles): Promise<Array<{ profile: string; provider: string; status: string }>> {
@@ -363,6 +407,9 @@ export async function runOnboard(
     } else {
       warnings.push(`Dry run: GitHub Project creation/update skipped (Project #${projectNumber} shown is a placeholder when not supplied)`);
     }
+
+    // Undo factory-only .gitignore dirt from a previous setup run before switching/pulling.
+    if (!dryRun) await restoreFactoryOnlyGitignoreChanges(runner, root);
 
     // Switch to production before writing configuration so commits land on the production branch.
     const currentBranch = (await runner.run("git", ["branch", "--show-current"], { cwd: root })).stdout.trim();

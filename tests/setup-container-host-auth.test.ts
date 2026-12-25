@@ -100,6 +100,7 @@ if [ "$cmd" = "exec" ]; then
     [ -f "$state.claude_auth" ] && exit 0 || exit 1
   fi
   if [[ "$full" == *"dist/cli/main.js"* ]]; then
+    if [ "\${FAKE_ONBOARD_FAIL:-0}" = "1" ]; then exit 1; fi
     echo '{"status":"configured","mock":true}'
     exit 0
   fi
@@ -282,6 +283,27 @@ describe("setup-container host authentication import", () => {
       expect(await readFile(configPath, "utf8")).toContain('model = "test"');
       expect((await stat(authPath)).mode & 0o777).toBe(0o600);
       expect((await stat(configPath)).mode & 0o777).toBe(0o600);
+    } finally {
+      await f.workspace.cleanup();
+    }
+  });
+
+  it("does not touch .gitignore before onboard succeeds; --skip-onboard still writes it", async () => {
+    const f = await fixture("opencode");
+    try {
+      const failed = await execFileAsync("bash", [
+        scriptPath, "--engine", "docker", "--provider", "opencode", "--yes", "--skip-build", "--no-login",
+      ], {
+        cwd: f.project,
+        env: { ...f.env, FAKE_ONBOARD_FAIL: "1" },
+      }).then(() => ({ code: 0 }), (error: { code?: number }) => ({ code: error.code ?? 1 }));
+      expect(failed.code).not.toBe(0);
+      expect(await exists(join(f.project, ".gitignore"))).toBe(false);
+
+      await f.run(["--no-login"]);
+      const gitignore = await readFile(join(f.project, ".gitignore"), "utf8");
+      expect(gitignore).toContain("/software-factory/");
+      expect(gitignore).toContain(".factory/local.json");
     } finally {
       await f.workspace.cleanup();
     }

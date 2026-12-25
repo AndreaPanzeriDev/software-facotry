@@ -240,7 +240,9 @@ if ! "$ENGINE" info >/dev/null 2>&1; then
   die "Cannot talk to $ENGINE daemon/socket. Check that $ENGINE is running and your user can access it."
 fi
 
-# 3. Gitignore entries, verified with git check-ignore.
+# 3. Gitignore entries are written only after factory onboard runs (or before exit
+# when --skip-onboard is used), so setup never dirties .gitignore before onboarding
+# switches to production and pulls master.
 ensure_gitignore_entry() {
   local entry="$1" file="$PROJECT_DIR/.gitignore"
   [ -f "$file" ] || : > "$file"
@@ -248,11 +250,14 @@ ensure_gitignore_entry() {
     printf '%s\n' "$entry" >> "$file"
   fi
 }
-for entry in "/software-factory/" ".factory/local.json" ".factory/backups/" ".factory/worktrees/" ".factory/ui/"; do
-  ensure_gitignore_entry "$entry"
-done
-git -C "$PROJECT_DIR" check-ignore -q -- "software-factory/probe" || die "Failed to ignore software-factory/"
-git -C "$PROJECT_DIR" check-ignore -q -- ".factory/worktrees/probe" || die "Failed to ignore .factory/worktrees/"
+
+ensure_project_gitignore() {
+  for entry in "/software-factory/" ".factory/local.json" ".factory/backups/" ".factory/worktrees/" ".factory/ui/"; do
+    ensure_gitignore_entry "$entry"
+  done
+  git -C "$PROJECT_DIR" check-ignore -q -- "software-factory/probe" || die "Failed to ignore software-factory/"
+  git -C "$PROJECT_DIR" check-ignore -q -- ".factory/worktrees/probe" || die "Failed to ignore .factory/worktrees/"
+}
 
 # 4. Persistent local state directory, Containerfile copy, template .env and wrapper.
 mkdir -p "$STATE_DIR/home" "$STATE_DIR/state" "$STATE_DIR/bin"
@@ -658,6 +663,7 @@ if [ "$NO_LOGIN" -eq 0 ] && [ "$YES" -eq 0 ] && [ "$SKIP_ONBOARD" -eq 0 ]; then
 fi
 
 if [ "$SKIP_ONBOARD" -eq 1 ]; then
+  ensure_project_gitignore
   say "Setup complete (factory onboard skipped)."
   say "Run factory commands with: $STATE_DIR/bin/factory <command>"
   exit 0
@@ -679,6 +685,7 @@ ONBOARD_ARGS=(
 
 info "Running guided project onboarding inside the container..."
 "$STATE_DIR/bin/factory" onboard "${ONBOARD_ARGS[@]}"
+ensure_project_gitignore
 
 say ""
 say "Setup complete."
