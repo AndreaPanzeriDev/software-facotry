@@ -691,6 +691,13 @@ runs and does not uninstall the factory.
 
 ## Troubleshooting setup
 
+- `onboard_production_pull_failed` with `.gitignore` in the conflict output: an earlier
+  setup run or manual edit left `.gitignore` dirty before the pull to the production
+  branch. The current `setup-container.sh` writes factory ignore entries only after
+  `factory onboard` (or at the end for `--skip-onboard`), and onboarding now restores a
+  `.gitignore` whose only extra lines are the Software Factory entries before pulling;
+  commit or stash any other `.gitignore` changes and rerun. You can also fix the tree
+  manually with `git checkout -- .gitignore && git pull --ff-only origin <branch>`.
 - `invalid_repository`: use `--repository owner/name`.
 - `config_branches_conflict`: production and test branches must differ.
 - `environment_config_invalid`: a preview adapter requires its own command/service
